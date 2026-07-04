@@ -1,0 +1,27 @@
+{
+  "name": "transport-care",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TransportCare — nursing facility transport management (monorepo root)",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c blue,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w server && npm run build -w client",
+    "lint": "eslint .",
+    "type-check": "npm run type-check -w server && npm run type-check -w client",
+    "test": "npm run test -w server && npm run test -w client",
+    "check": "npm run lint && npm run type-check && npm run test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "concurrently": "^9.1.0",
+    "eslint": "^9.17.0",
+    "globals": "^15.14.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0"
+  }
+}
