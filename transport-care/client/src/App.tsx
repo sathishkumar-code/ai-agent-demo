@@ -1,12 +1,27 @@
+import { Navigate, Route, Routes } from 'react-router-dom';
+import LoginPage from './pages/LoginPage';
+import FacilitiesPage from './pages/FacilitiesPage';
+import DashboardPage from './pages/DashboardPage';
+import { getStoredUser, defaultRouteForRole } from './lib/auth';
+
+/**
+ * Top-level route table. The index route sends already-authenticated users to
+ * their default landing page and everyone else to /login. Full role-based route
+ * protection is implemented in feature auth-002.
+ */
 export default function App() {
+  const user = getStoredUser();
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-slate-50">
-      <main className="text-center px-6">
-        <h1 className="text-4xl font-bold text-slate-800">TransportCare</h1>
-        <p className="mt-3 text-slate-500">
-          Nursing facility transport management — scaffold ready.
-        </p>
-      </main>
-    </div>
+    <Routes>
+      <Route
+        path="/"
+        element={<Navigate to={user ? defaultRouteForRole(user.role) : '/login'} replace />}
+      />
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/facilities" element={<FacilitiesPage />} />
+      <Route path="/dashboard" element={<DashboardPage />} />
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }

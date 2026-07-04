@@ -1,6 +1,7 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
 import { getDatabaseStatus } from './config/database';
+import { authRouter } from './routes/authRoutes';
 
 /**
  * Builds the Express application. Kept separate from the HTTP listener so tests
@@ -15,6 +16,8 @@ export function createApp(): Express {
   app.get('/api/health', (_req, res) => {
     res.status(200).json({ status: 'ok', db: getDatabaseStatus() });
   });
+
+  app.use('/api/auth', authRouter);
 
   return app;
 }
