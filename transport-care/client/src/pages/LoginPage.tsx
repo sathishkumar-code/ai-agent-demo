@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { login } from '../lib/api';
-import { defaultRouteForRole, storeSession } from '../lib/auth';
+import { defaultRouteForRole } from '../lib/auth';
+import { useAuth } from '../context/AuthContext';
 
 /**
  * Username/password login form. On success it persists the session and
@@ -10,6 +11,7 @@ import { defaultRouteForRole, storeSession } from '../lib/auth';
  */
 export default function LoginPage() {
   const navigate = useNavigate();
+  const { setSession } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -21,7 +23,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       const session = await login(username, password);
-      storeSession(session);
+      setSession(session);
       navigate(defaultRouteForRole(session.user.role), { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed. Please try again.');

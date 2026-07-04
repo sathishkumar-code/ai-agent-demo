@@ -4,6 +4,7 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import LoginPage from './LoginPage';
 import { ApiError } from '../lib/api';
 import * as api from '../lib/api';
+import { AuthProvider } from '../context/AuthContext';
 
 /**
  * Covers auth-001 verification steps 5 and 6 at the component level: a
@@ -18,13 +19,15 @@ describe('LoginPage', () => {
 
   function renderLogin() {
     return render(
-      <MemoryRouter initialEntries={['/login']}>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/facilities" element={<div>Facilities Page</div>} />
-          <Route path="/dashboard" element={<div>Dashboard Page</div>} />
-        </Routes>
-      </MemoryRouter>,
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/login']}>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/facilities" element={<div>Facilities Page</div>} />
+            <Route path="/dashboard" element={<div>Dashboard Page</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
     );
   }
 

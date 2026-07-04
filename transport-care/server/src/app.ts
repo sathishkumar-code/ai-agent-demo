@@ -2,6 +2,7 @@ import express, { type Express } from 'express';
 import cors from 'cors';
 import { getDatabaseStatus } from './config/database';
 import { authRouter } from './routes/authRoutes';
+import { facilityRouter } from './routes/facilityRoutes';
 
 /**
  * Builds the Express application. Kept separate from the HTTP listener so tests
@@ -18,6 +19,7 @@ export function createApp(): Express {
   });
 
   app.use('/api/auth', authRouter);
+  app.use('/api/facilities', facilityRouter);
 
   return app;
 }

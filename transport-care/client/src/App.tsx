@@ -2,26 +2,56 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import LoginPage from './pages/LoginPage';
 import FacilitiesPage from './pages/FacilitiesPage';
 import DashboardPage from './pages/DashboardPage';
-import { getStoredUser, defaultRouteForRole } from './lib/auth';
+import AdminResidentsPage from './pages/AdminResidentsPage';
+import ProtectedRoute from './components/ProtectedRoute';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { defaultRouteForRole } from './lib/auth';
 
 /**
- * Top-level route table. The index route sends already-authenticated users to
- * their default landing page and everyone else to /login. Full role-based route
- * protection is implemented in feature auth-002.
+ * Index route: sends authenticated users to their role's default page and
+ * everyone else to /login. Lives inside the AuthProvider so it reacts to login.
+ */
+function RootRedirect() {
+  const { user } = useAuth();
+  return <Navigate to={user ? defaultRouteForRole(user.role) : '/login'} replace />;
+}
+
+/**
+ * Top-level route table. Protected routes are wrapped in ProtectedRoute with a
+ * role whitelist; the server enforces the same rules on every API call.
  */
 export default function App() {
-  const user = getStoredUser();
-
   return (
-    <Routes>
-      <Route
-        path="/"
-        element={<Navigate to={user ? defaultRouteForRole(user.role) : '/login'} replace />}
-      />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/facilities" element={<FacilitiesPage />} />
-      <Route path="/dashboard" element={<DashboardPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <AuthProvider>
+      <Routes>
+        <Route path="/" element={<RootRedirect />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route
+          path="/facilities"
+          element={
+            <ProtectedRoute roles={['super_admin']}>
+              <FacilitiesPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/dashboard"
+          element={
+            <ProtectedRoute roles={['admin', 'case_manager', 'driver', 'resident']}>
+              <DashboardPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/residents"
+          element={
+            <ProtectedRoute roles={['admin']}>
+              <AdminResidentsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </AuthProvider>
   );
 }

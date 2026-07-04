@@ -1,0 +1,54 @@
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import {
+  clearSession as clearStoredSession,
+  getStoredUser,
+  storeSession,
+  type AuthUser,
+  type LoginResponse,
+} from '../lib/auth';
+
+interface AuthContextValue {
+  /** The currently authenticated user, or null when logged out. */
+  user: AuthUser | null;
+  /** Persists a login response and updates the in-memory user state. */
+  setSession: (session: LoginResponse) => void;
+  /** Clears the stored session and resets the user state. */
+  logout: () => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+/**
+ * Holds the authenticated user in React state so route guards re-render when
+ * auth changes. State is seeded from localStorage on mount so a page reload
+ * keeps the user signed in within the token window.
+ */
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser());
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      user,
+      setSession(session: LoginResponse) {
+        storeSession(session);
+        setUser(session.user);
+      },
+      logout() {
+        clearStoredSession();
+        setUser(null);
+      },
+    }),
+    [user],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/** Reads the auth context. Throws if used outside an AuthProvider. */
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return ctx;
+}

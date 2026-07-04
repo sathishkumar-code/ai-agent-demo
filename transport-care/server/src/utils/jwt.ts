@@ -1,6 +1,6 @@
-import jwt, { type SignOptions } from 'jsonwebtoken';
+import jwt, { type JwtPayload, type SignOptions } from 'jsonwebtoken';
 import { env } from '../config/env';
-import type { UserRole } from '../models/user';
+import { USER_ROLES, type UserRole } from '../models/user';
 
 /**
  * Claims carried by both the access and refresh tokens. `facilityId` is null
@@ -26,4 +26,36 @@ export function signAccessToken(payload: TokenPayload): string {
 /** Signs a 7-day refresh token with JWT_REFRESH_SECRET. */
 export function signRefreshToken(payload: TokenPayload): string {
   return jwt.sign(payload, env.jwtRefreshSecret, { expiresIn: REFRESH_TOKEN_TTL });
+}
+
+/**
+ * Verifies an access token's signature/expiry with JWT_SECRET and returns its
+ * claims. Throws if the token is missing, malformed, expired, signed with the
+ * wrong key, or does not carry the expected claim shape. Callers (auth
+ * middleware) translate any throw into a 401.
+ */
+export function verifyAccessToken(token: string): TokenPayload {
+  const decoded = jwt.verify(token, env.jwtSecret);
+
+  // A string payload means the token was signed with a non-object body, which
+  // our signing helpers never produce — treat it as invalid.
+  if (typeof decoded === 'string') {
+    throw new Error('Invalid token payload');
+  }
+
+  const { userId, role, facilityId } = decoded as JwtPayload;
+
+  if (
+    typeof userId !== 'string' ||
+    typeof role !== 'string' ||
+    !USER_ROLES.includes(role as UserRole)
+  ) {
+    throw new Error('Invalid token payload');
+  }
+
+  return {
+    userId,
+    role: role as UserRole,
+    facilityId: typeof facilityId === 'string' ? facilityId : null,
+  };
 }
