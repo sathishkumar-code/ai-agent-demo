@@ -106,6 +106,30 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
 }
 
 /**
+ * Calls POST /api/auth/logout to invalidate the refresh token server-side. This
+ * is a plain, best-effort fetch — deliberately NOT routed through apiFetch, so a
+ * rejected/expired access token does not trigger the silent-refresh machinery.
+ * It never throws: the caller clears local session state regardless of whether
+ * the server was reachable, so the user is always logged out client-side.
+ */
+export async function logout(refreshToken: string): Promise<void> {
+  const accessToken = getAccessToken();
+  try {
+    await fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify({ refreshToken }),
+    });
+  } catch {
+    // Network failure is non-fatal: the token still expires within 7 days and
+    // the client-side session is cleared by the caller either way.
+  }
+}
+
+/**
  * Calls POST /api/auth/login. Requests go through the Vite dev proxy (/api →
  * http://localhost:3000). On failure the server's { error } message is surfaced
  * via ApiError so the login page can render it.

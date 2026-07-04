@@ -1,6 +1,8 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { logout as invalidateServerSession } from '../lib/api';
 import {
   clearSession as clearStoredSession,
+  getRefreshToken,
   loadPersistedUser,
   storeSession,
   type AuthUser,
@@ -36,6 +38,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(session.user);
       },
       logout() {
+        // Invalidate the refresh token server-side (best-effort, fire-and-forget)
+        // before clearing local state so a stolen token cannot be refreshed.
+        const refreshToken = getRefreshToken();
+        if (refreshToken) {
+          void invalidateServerSession(refreshToken);
+        }
         clearStoredSession();
         setUser(null);
       },

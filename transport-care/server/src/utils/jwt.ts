@@ -47,6 +47,19 @@ export function verifyRefreshToken(token: string): TokenPayload {
   return verifyToken(token, env.jwtRefreshSecret);
 }
 
+/**
+ * Reads a token's `exp` claim as a Date without verifying its signature. Used by
+ * logout to size a blocklist entry's TTL to the token's own lifetime. Returns
+ * null when the token is unparseable or carries no numeric `exp`.
+ */
+export function readTokenExpiry(token: string): Date | null {
+  const decoded = jwt.decode(token);
+  if (decoded && typeof decoded === 'object' && typeof decoded.exp === 'number') {
+    return new Date(decoded.exp * 1000);
+  }
+  return null;
+}
+
 /** Shared verification + claim-shape validation for both token kinds. */
 function verifyToken(token: string, secret: string): TokenPayload {
   const decoded = jwt.verify(token, secret);

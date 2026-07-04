@@ -1,12 +1,24 @@
+import { createHash } from 'node:crypto';
 import bcrypt from 'bcrypt';
+import mongoose from 'mongoose';
 import type { Request, Response } from 'express';
 import { User } from '../models/user';
+import { RevokedToken } from '../models/revokedToken';
 import {
+  readTokenExpiry,
   signAccessToken,
   signRefreshToken,
   verifyRefreshToken,
   type TokenPayload,
 } from '../utils/jwt';
+
+/** Fallback blocklist TTL when a token carries no readable expiry: 7 days. */
+const REFRESH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** SHA-256 hex digest of a token — what the blocklist stores, never the token. */
+function hashToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
 
 /**
  * POST /api/auth/login
@@ -75,12 +87,12 @@ export async function login(req: Request, res: Response): Promise<Response> {
  * A missing, malformed, expired, or wrong-key refresh token returns an
  * identical 401 (no detail on why it failed).
  *
- * The endpoint is intentionally stateless: it trusts a cryptographically valid
- * refresh token and re-issues from its claims. Server-side revocation of
- * refresh tokens lands with logout (auth-004); until then there is no token
- * store to consult.
+ * The token must be cryptographically valid AND not have been revoked by logout
+ * (auth-004). Revocation is consulted only when a database is connected; absent
+ * a connection the endpoint stays purely stateless (a valid token is honored),
+ * which keeps the standalone refresh unit tests DB-free.
  */
-export function refresh(req: Request, res: Response): Response {
+export async function refresh(req: Request, res: Response): Promise<Response> {
   const { refreshToken } = req.body ?? {};
 
   if (typeof refreshToken !== 'string' || !refreshToken) {
@@ -94,6 +106,13 @@ export function refresh(req: Request, res: Response): Response {
     return res.status(401).json({ error: 'Invalid or expired refresh token' });
   }
 
+  if (mongoose.connection.readyState === 1) {
+    const revoked = await RevokedToken.exists({ tokenHash: hashToken(refreshToken) });
+    if (revoked) {
+      return res.status(401).json({ error: 'Invalid or expired refresh token' });
+    }
+  }
+
   const accessToken = signAccessToken({
     userId: payload.userId,
     role: payload.role,
@@ -101,4 +120,33 @@ export function refresh(req: Request, res: Response): Response {
   });
 
   return res.status(200).json({ accessToken });
+}
+
+/**
+ * POST /api/auth/logout
+ *
+ * Invalidates the caller's refresh token server-side by recording its hash in
+ * the blocklist, so the token can no longer be exchanged at /api/auth/refresh.
+ * The route is protected by the `authenticate` middleware — a valid access
+ * token is required to log out.
+ *
+ * Logout is best-effort and idempotent: it always returns 200 once the token is
+ * blocklisted (or if none was supplied). The short-lived access token is not
+ * blocklisted — it lapses on its own within 15 minutes and the client discards
+ * it immediately — so revoking the long-lived refresh token is what ends the
+ * session. Storing the same token again simply refreshes its TTL via upsert.
+ */
+export async function logout(req: Request, res: Response): Promise<Response> {
+  const { refreshToken } = req.body ?? {};
+
+  if (typeof refreshToken === 'string' && refreshToken) {
+    const expiresAt = readTokenExpiry(refreshToken) ?? new Date(Date.now() + REFRESH_WINDOW_MS);
+    await RevokedToken.updateOne(
+      { tokenHash: hashToken(refreshToken) },
+      { $set: { expiresAt } },
+      { upsert: true },
+    );
+  }
+
+  return res.status(200).json({ message: 'Logged out' });
 }
