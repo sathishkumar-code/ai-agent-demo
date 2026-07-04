@@ -1,6 +1,12 @@
-import { isValidObjectId } from 'mongoose';
+import bcrypt from 'bcrypt';
+import { Types, isValidObjectId } from 'mongoose';
 import type { Request, Response } from 'express';
 import { Facility, FACILITY_STATUSES, type FacilityStatus } from '../models/facility';
+import { User } from '../models/user';
+import { seedDefaultTransportTypes } from '../models/transportType';
+
+/** Cost factor for bcrypt password hashing (hard constraint: 12 rounds). */
+const BCRYPT_ROUNDS = 12;
 
 /** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
 function escapeRegExp(value: string): string {
@@ -134,4 +140,78 @@ export async function updateFacility(req: Request, res: Response): Promise<Respo
   }
 
   return res.status(200).json(facility);
+}
+
+/**
+ * POST /api/facilities/:facilityId/admin
+ *
+ * Creates the first (or an additional) admin for a facility. Restricted to
+ * super_admin by the route's authorize guard. The new user is created with role
+ * 'admin', scoped to the target facility, and the same flow seeds the facility's
+ * default transport types (facility-004 / ttype-001).
+ *
+ * - `name`, `username`, and `password` are required; a missing/blank value → 400.
+ * - An invalid facility id, or one that doesn't exist, returns 404.
+ * - A username already in use returns 409 (usernames are globally unique).
+ * - The password is bcrypt-hashed (12 rounds); only the hash is stored.
+ * - The response excludes passwordHash entirely.
+ */
+export async function createFacilityAdmin(req: Request, res: Response): Promise<Response> {
+  const { facilityId } = req.params;
+
+  if (!isValidObjectId(facilityId)) {
+    return res.status(404).json({ error: 'Facility not found' });
+  }
+
+  const facility = await Facility.findById(facilityId).select('_id');
+  if (!facility) {
+    return res.status(404).json({ error: 'Facility not found' });
+  }
+
+  const { name, username, password } = req.body ?? {};
+
+  if (typeof name !== 'string' || !name.trim()) {
+    return res.status(400).json({ error: 'Name is required' });
+  }
+  if (typeof username !== 'string' || !username.trim()) {
+    return res.status(400).json({ error: 'Username is required' });
+  }
+  if (typeof password !== 'string' || !password) {
+    return res.status(400).json({ error: 'Password is required' });
+  }
+
+  const facilityObjectId = new Types.ObjectId(facilityId);
+
+  // Usernames are globally unique; reject a duplicate up front with a clear 409
+  // rather than surfacing a raw Mongo duplicate-key error.
+  const existing = await User.exists({ username: username.trim() });
+  if (existing) {
+    return res.status(409).json({ error: 'Username is already taken' });
+  }
+
+  const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+  const admin = await User.create({
+    username: username.trim(),
+    passwordHash,
+    role: 'admin',
+    name: name.trim(),
+    facilityId: facilityObjectId,
+    status: 'active',
+  });
+
+  // Seed the facility's default transport type categories (idempotent).
+  await seedDefaultTransportTypes(facilityObjectId);
+
+  // Return an explicit projection so passwordHash never leaks to the client.
+  return res.status(201).json({
+    _id: admin.id,
+    name: admin.name,
+    username: admin.username,
+    role: admin.role,
+    facilityId: facilityObjectId.toString(),
+    status: admin.status,
+    createdAt: admin.createdAt,
+    updatedAt: admin.updatedAt,
+  });
 }

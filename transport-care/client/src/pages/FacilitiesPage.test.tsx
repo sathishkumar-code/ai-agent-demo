@@ -210,4 +210,70 @@ describe('FacilitiesPage', () => {
     ).toBeInTheDocument();
     expect(updateSpy).toHaveBeenCalledWith('f1', { status: 'inactive' });
   });
+
+  it('creates an admin for a facility and shows a success message', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([
+      {
+        _id: 'f1',
+        name: 'Sunrise Care',
+        address: '123 Main St',
+        status: 'active',
+        createdAt: '2026-07-04T00:00:00.000Z',
+        updatedAt: '2026-07-04T00:00:00.000Z',
+      },
+    ]);
+    const adminSpy = vi.spyOn(facilities, 'createFacilityAdmin').mockResolvedValue({
+      _id: 'u1',
+      name: 'Jane Admin',
+      username: 'jane',
+      role: 'admin',
+      facilityId: 'f1',
+      status: 'active',
+    });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create Admin for Sunrise Care' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Jane Admin' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'jane' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Pass@123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Admin' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Admin Jane Admin created for Sunrise Care.',
+    );
+    expect(adminSpy).toHaveBeenCalledWith('f1', {
+      name: 'Jane Admin',
+      username: 'jane',
+      password: 'Pass@123',
+    });
+  });
+
+  it('shows the server error when admin creation is rejected', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([
+      {
+        _id: 'f1',
+        name: 'Sunrise Care',
+        address: '123 Main St',
+        status: 'active',
+        createdAt: '2026-07-04T00:00:00.000Z',
+        updatedAt: '2026-07-04T00:00:00.000Z',
+      },
+    ]);
+    vi.spyOn(facilities, 'createFacilityAdmin').mockRejectedValue(
+      new ApiError(409, 'Username is already taken'),
+    );
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create Admin for Sunrise Care' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Jane Admin' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'jane' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Pass@123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Admin' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Username is already taken');
+    });
+  });
 });

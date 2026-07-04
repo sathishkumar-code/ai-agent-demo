@@ -28,6 +28,23 @@ export interface FacilityUpdate {
   status?: FacilityStatus;
 }
 
+/** Fields the super_admin supplies when creating a facility's first admin. */
+export interface FacilityAdminInput {
+  name: string;
+  username: string;
+  password: string;
+}
+
+/** The admin user returned after creation (password intentionally excluded). */
+export interface FacilityAdmin {
+  _id: string;
+  name: string;
+  username: string;
+  role: 'admin';
+  facilityId: string;
+  status: FacilityStatus;
+}
+
 /**
  * GET /api/facilities — the super_admin's facility list. An optional `search`
  * string is sent as a `?search=` query param and filters facilities by name
@@ -83,6 +100,30 @@ export async function updateFacility(id: string, input: FacilityUpdate): Promise
 
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? 'Failed to update facility.');
+  }
+
+  return data;
+}
+
+/**
+ * POST /api/facilities/:facilityId/admin — creates the facility's first admin
+ * (super_admin only). Surfaces the server's validation/authorization/conflict
+ * error message via ApiError so the form can render it.
+ */
+export async function createFacilityAdmin(
+  facilityId: string,
+  input: FacilityAdminInput,
+): Promise<FacilityAdmin> {
+  const res = await apiFetch(`/api/facilities/${facilityId}/admin`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as FacilityAdmin & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to create admin.');
   }
 
   return data;

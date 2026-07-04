@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { getStoredUser } from '../lib/auth';
 import {
   createFacility,
+  createFacilityAdmin,
   listFacilities,
   updateFacility,
   type Facility,
@@ -27,6 +28,15 @@ export default function FacilitiesPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [rowError, setRowError] = useState('');
+
+  // "Create Admin" form state — scoped to the facility whose admin is being added.
+  const [adminFacility, setAdminFacility] = useState<Facility | null>(null);
+  const [adminName, setAdminName] = useState('');
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [adminSubmitting, setAdminSubmitting] = useState(false);
+  const [adminSuccess, setAdminSuccess] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -107,6 +117,36 @@ export default function FacilitiesPage() {
       replaceFacility(updated);
     } catch (err) {
       setRowError(err instanceof Error ? err.message : 'Failed to update status.');
+    }
+  }
+
+  function openAdminForm(facility: Facility): void {
+    setAdminFacility(facility);
+    setAdminName('');
+    setAdminUsername('');
+    setAdminPassword('');
+    setAdminError('');
+    setAdminSuccess('');
+  }
+
+  async function handleAdminSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!adminFacility) return;
+    setAdminError('');
+    setAdminSuccess('');
+    setAdminSubmitting(true);
+    try {
+      const admin = await createFacilityAdmin(adminFacility._id, {
+        name: adminName,
+        username: adminUsername,
+        password: adminPassword,
+      });
+      setAdminSuccess(`Admin ${admin.name} created for ${adminFacility.name}.`);
+      setAdminFacility(null);
+    } catch (err) {
+      setAdminError(err instanceof Error ? err.message : 'Failed to create admin.');
+    } finally {
+      setAdminSubmitting(false);
     }
   }
 
@@ -226,6 +266,90 @@ export default function FacilitiesPage() {
         </p>
       )}
 
+      {adminSuccess && (
+        <p role="status" className="mt-4 text-sm text-green-700">
+          {adminSuccess}
+        </p>
+      )}
+
+      {adminFacility && (
+        <form
+          onSubmit={handleAdminSubmit}
+          className="mt-4 max-w-md space-y-4 rounded-lg bg-white p-6 shadow"
+        >
+          <h2 className="text-lg font-semibold text-slate-800">
+            Create Admin for {adminFacility.name}
+          </h2>
+          <div>
+            <label htmlFor="admin-name" className="block text-sm font-medium text-slate-700">
+              Name
+            </label>
+            <input
+              id="admin-name"
+              name="admin-name"
+              type="text"
+              value={adminName}
+              onChange={(e) => setAdminName(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="admin-username" className="block text-sm font-medium text-slate-700">
+              Username
+            </label>
+            <input
+              id="admin-username"
+              name="admin-username"
+              type="text"
+              value={adminUsername}
+              onChange={(e) => setAdminUsername(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="admin-password" className="block text-sm font-medium text-slate-700">
+              Password
+            </label>
+            <input
+              id="admin-password"
+              name="admin-password"
+              type="password"
+              value={adminPassword}
+              onChange={(e) => setAdminPassword(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+              required
+            />
+          </div>
+
+          {adminError && (
+            <p role="alert" className="text-sm text-red-600">
+              {adminError}
+            </p>
+          )}
+
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              disabled={adminSubmitting}
+              className="flex-1 rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+            >
+              {adminSubmitting ? 'Creating…' : 'Create Admin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminFacility(null)}
+              className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
       <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
         {facilities.length === 0 ? (
           <p className="p-4 text-slate-500">
@@ -272,6 +396,14 @@ export default function FacilitiesPage() {
                         }
                       >
                         {facility.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openAdminForm(facility)}
+                        aria-label={`Create Admin for ${facility.name}`}
+                        className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        Create Admin
                       </button>
                     </div>
                   </td>
