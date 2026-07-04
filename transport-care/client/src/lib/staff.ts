@@ -33,6 +33,14 @@ export interface StaffListFilters {
   role?: StaffRole;
 }
 
+/** Fields the admin may change when editing/deactivating a staff member. */
+export interface StaffUpdate {
+  name?: string;
+  role?: StaffRole;
+  contactInfo?: string;
+  status?: 'active' | 'inactive';
+}
+
 /**
  * GET /api/staff — the admin's facility-scoped staff roster (admin only). Optional
  * `search` (name, case-insensitive) and `role` filters are sent as query params
@@ -71,6 +79,28 @@ export async function createStaff(input: StaffInput): Promise<StaffMember> {
 
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? 'Failed to create staff member.');
+  }
+
+  return data;
+}
+
+/**
+ * PUT /api/staff/:id — edits a staff member or flips their status (admin only).
+ * Only the provided fields are changed. Surfaces the server's
+ * validation/authorization error message (e.g. "Cannot deactivate yourself")
+ * via ApiError so the UI can render it.
+ */
+export async function updateStaff(id: string, input: StaffUpdate): Promise<StaffMember> {
+  const res = await apiFetch(`/api/staff/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as StaffMember & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to update staff member.');
   }
 
   return data;

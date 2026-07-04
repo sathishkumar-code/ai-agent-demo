@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
-import { Types } from 'mongoose';
+import { Types, isValidObjectId } from 'mongoose';
 import type { Request, Response } from 'express';
-import { User, type UserDocument } from '../models/user';
+import { User, USER_STATUSES, type UserDocument, type UserStatus } from '../models/user';
 
 /** Cost factor for bcrypt password hashing (hard constraint: 12 rounds). */
 const BCRYPT_ROUNDS = 12;
@@ -18,6 +18,11 @@ type CreatableStaffRole = (typeof CREATABLE_STAFF_ROLES)[number];
 /** Narrows an unknown value to a role an admin is allowed to create. */
 function isCreatableStaffRole(value: unknown): value is CreatableStaffRole {
   return typeof value === 'string' && (CREATABLE_STAFF_ROLES as readonly string[]).includes(value);
+}
+
+/** Narrows an unknown value to a valid account status. */
+function isUserStatus(value: unknown): value is UserStatus {
+  return typeof value === 'string' && (USER_STATUSES as readonly string[]).includes(value);
 }
 
 /** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
@@ -170,4 +175,112 @@ export async function createStaff(req: Request, res: Response): Promise<Response
     createdAt: staff.createdAt,
     updatedAt: staff.updatedAt,
   });
+}
+
+/**
+ * PUT /api/staff/:id
+ *
+ * Edits a staff member (admin only, enforced by the route's authorize guard).
+ * This is a partial update: only the fields present in the body are changed, so
+ * an admin can rename a member, change their role/contact, or flip their status
+ * independently.
+ *
+ * The target is looked up scoped to the acting admin's own facility (the
+ * facilityId comes from the authenticated token, never the request), so an admin
+ * can only ever edit staff inside their own facility — a member of another
+ * facility (or a non-staff account) returns 404, closing any cross-facility leak.
+ *
+ * - `name`, when provided, must be a non-blank string.
+ * - `role`, when provided, must be one of admin | case_manager | driver.
+ * - `contactInfo`, when provided, is trimmed (an empty string clears it).
+ * - `status`, when provided, must be 'active' or 'inactive'. Setting it to
+ *   'inactive' blocks the member at login (see authController.login).
+ * - An admin cannot deactivate their own account (self-lockout guard) → 400.
+ *
+ * Changing the role to/from `driver` keeps the driverProfile consistent: a new
+ * driver gains an available profile (so they surface in driver dropdowns), and a
+ * member leaving the driver role loses it. An existing driver's availability is
+ * preserved across an unrelated edit.
+ *
+ * The response is an explicit projection so passwordHash never leaks.
+ */
+export async function updateStaff(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Staff member not found' });
+  }
+
+  const { name, role, contactInfo, status } = req.body ?? {};
+  const update: Partial<{
+    name: string;
+    role: CreatableStaffRole;
+    contactInfo: string;
+    status: UserStatus;
+  }> = {};
+
+  if (name !== undefined) {
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Name must be a non-empty string' });
+    }
+    update.name = name.trim();
+  }
+
+  if (role !== undefined) {
+    if (!isCreatableStaffRole(role)) {
+      return res.status(400).json({ error: 'Role must be admin, case_manager, or driver' });
+    }
+    update.role = role;
+  }
+
+  if (contactInfo !== undefined) {
+    if (typeof contactInfo !== 'string') {
+      return res.status(400).json({ error: 'Contact info must be a string' });
+    }
+    update.contactInfo = contactInfo.trim();
+  }
+
+  if (status !== undefined) {
+    if (!isUserStatus(status)) {
+      return res.status(400).json({ error: "Status must be 'active' or 'inactive'" });
+    }
+    // An admin must not lock themselves out of their own account.
+    if (status === 'inactive' && req.user?.userId === id) {
+      return res.status(400).json({ error: 'Cannot deactivate yourself' });
+    }
+    update.status = status;
+  }
+
+  // Facility-scoped lookup: an admin can only edit their own facility's staff.
+  // Non-staff roles (super_admin/resident) are excluded so this endpoint never
+  // touches accounts outside staff management.
+  const member = await User.findOne({
+    _id: id,
+    facilityId: new Types.ObjectId(facilityId),
+    role: { $in: CREATABLE_STAFF_ROLES },
+  });
+  if (!member) {
+    return res.status(404).json({ error: 'Staff member not found' });
+  }
+
+  Object.assign(member, update);
+
+  // Keep the driver profile consistent with the (possibly new) role.
+  if (update.role !== undefined) {
+    if (update.role === 'driver') {
+      if (!member.driverProfile) {
+        member.driverProfile = { isAvailable: true };
+      }
+    } else {
+      member.driverProfile = undefined;
+    }
+  }
+
+  await member.save();
+
+  return res.status(200).json(toStaffResponse(member));
 }

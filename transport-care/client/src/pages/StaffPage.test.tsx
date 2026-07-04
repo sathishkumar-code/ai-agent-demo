@@ -157,4 +157,83 @@ describe('StaffPage', () => {
     expect(screen.getByText('Dave Driver')).toBeInTheDocument();
     expect(listSpy).toHaveBeenCalledWith({ search: '', role: 'driver' });
   });
+
+  it('edits a staff member and reflects the change (staff-003 step 5)', async () => {
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({ _id: 's2', name: 'Bob CM', role: 'case_manager', contactInfo: 'bob@test.com' }),
+    ]);
+    const updateSpy = vi.spyOn(staff, 'updateStaff').mockResolvedValue(
+      member({ _id: 's2', name: 'Bob Manager', role: 'driver', contactInfo: 'bob@test.com' }),
+    );
+
+    renderPage();
+    expect(await screen.findByText('Bob CM')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bob Manager' } });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'driver' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByText('Bob Manager')).toBeInTheDocument();
+    expect(screen.queryByText('Bob CM')).not.toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('s2', {
+      name: 'Bob Manager',
+      role: 'driver',
+      contactInfo: 'bob@test.com',
+    });
+  });
+
+  it('deactivates a staff member and shows inactive status (staff-003 step 5)', async () => {
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({ _id: 's2', name: 'Bob CM', status: 'active' }),
+    ]);
+    const updateSpy = vi.spyOn(staff, 'updateStaff').mockResolvedValue(
+      member({ _id: 's2', name: 'Bob CM', status: 'inactive' }),
+    );
+
+    renderPage();
+    expect(await screen.findByText('Bob CM')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
+
+    expect(await screen.findByText('inactive')).toBeInTheDocument();
+    // The action flips to re-activate.
+    expect(screen.getByRole('button', { name: 'Activate' })).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('s2', { status: 'inactive' });
+  });
+
+  it('disables the deactivate action for the signed-in admin (no self-lockout)', async () => {
+    // Logged-in admin has id 'a1' (see beforeEach); the roster includes them.
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({ _id: 'a1', name: 'Ada Admin', role: 'admin', status: 'active' }),
+      member({ _id: 's2', name: 'Bob CM', status: 'active' }),
+    ]);
+
+    renderPage();
+    expect(await screen.findByText('Ada Admin')).toBeInTheDocument();
+
+    const deactivateButtons = screen.getAllByRole('button', { name: 'Deactivate' });
+    // Two rows, but the admin's own Deactivate button is disabled.
+    const disabled = deactivateButtons.filter((b) => (b as HTMLButtonElement).disabled);
+    expect(disabled).toHaveLength(1);
+  });
+
+  it('surfaces a server error when an update is rejected', async () => {
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({ _id: 's2', name: 'Bob CM', contactInfo: 'bob@test.com' }),
+    ]);
+    vi.spyOn(staff, 'updateStaff').mockRejectedValue(
+      new ApiError(400, 'Role must be admin, case_manager, or driver'),
+    );
+
+    renderPage();
+    expect(await screen.findByText('Bob CM')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Role must be admin, case_manager, or driver',
+    );
+  });
 });
