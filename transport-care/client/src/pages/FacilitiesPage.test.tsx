@@ -81,6 +81,51 @@ describe('FacilitiesPage', () => {
     expect(await screen.findByText('Evergreen Lodge')).toBeInTheDocument();
   });
 
+  it('re-queries the server with the search term and shows only matches', async () => {
+    const listSpy = vi
+      .spyOn(facilities, 'listFacilities')
+      .mockImplementation(async (search?: string) => {
+        const all = [
+          {
+            _id: 'f1',
+            name: 'Sunrise Care',
+            address: '123 Main St',
+            status: 'active' as const,
+            createdAt: '2026-07-04T00:00:00.000Z',
+            updatedAt: '2026-07-04T00:00:00.000Z',
+          },
+          {
+            _id: 'f2',
+            name: 'Evergreen Lodge',
+            address: '9 Oak Ave',
+            status: 'active' as const,
+            createdAt: '2026-07-04T00:00:00.000Z',
+            updatedAt: '2026-07-04T00:00:00.000Z',
+          },
+        ];
+        if (!search) return all;
+        return all.filter((f) => f.name.toLowerCase().includes(search.toLowerCase()));
+      });
+
+    renderPage();
+
+    // Both facilities load initially (empty search).
+    expect(await screen.findByText('Sunrise Care')).toBeInTheDocument();
+    expect(screen.getByText('Evergreen Lodge')).toBeInTheDocument();
+
+    // Typing 'sun' filters to just Sunrise Care.
+    fireEvent.change(screen.getByLabelText('Search facilities'), { target: { value: 'sun' } });
+    await waitFor(() => {
+      expect(screen.queryByText('Evergreen Lodge')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Sunrise Care')).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith('sun');
+
+    // Clearing the search brings both back.
+    fireEvent.change(screen.getByLabelText('Search facilities'), { target: { value: '' } });
+    expect(await screen.findByText('Evergreen Lodge')).toBeInTheDocument();
+  });
+
   it('shows the server error message when creation is rejected', async () => {
     vi.spyOn(facilities, 'listFacilities').mockResolvedValue([]);
     vi.spyOn(facilities, 'createFacility').mockRejectedValue(

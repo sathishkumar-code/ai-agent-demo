@@ -1,6 +1,36 @@
 import type { Request, Response } from 'express';
 import { Facility } from '../models/facility';
 
+/** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * GET /api/facilities
+ *
+ * Lists all facilities (super_admin only, enforced by the route's authorize
+ * guard). Facilities are global entities, so there is deliberately no facilityId
+ * scoping — this is the super_admin's out-of-facility management surface.
+ *
+ * An optional `?search=` query filters by name, case-insensitively, using a
+ * Mongoose regex ({ name: { $regex: search, $options: 'i' } }). The search
+ * string is regex-escaped so metacharacters match literally. Results are sorted
+ * by name for a stable listing.
+ */
+export async function listFacilities(req: Request, res: Response): Promise<Response> {
+  const { search } = req.query;
+
+  const filter =
+    typeof search === 'string' && search.trim()
+      ? { name: { $regex: escapeRegExp(search.trim()), $options: 'i' } }
+      : {};
+
+  const facilities = await Facility.find(filter).sort({ name: 1 });
+
+  return res.status(200).json(facilities);
+}
+
 /**
  * POST /api/facilities
  *

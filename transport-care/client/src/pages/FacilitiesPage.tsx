@@ -4,13 +4,15 @@ import { createFacility, listFacilities, type Facility } from '../lib/facilities
 import LogoutButton from '../components/LogoutButton';
 
 /**
- * Super_admin landing page. Lists facilities and provides an "Add Facility" form
- * that creates one via POST /api/facilities; on success the new facility is
- * prepended to the list. The searchable list view is expanded in facility-002.
+ * Super_admin landing page. Renders a searchable table of facilities (name,
+ * address, phone, status) and an "Add Facility" form that creates one via
+ * POST /api/facilities. Typing in the search box re-queries the server with a
+ * `?search=` filter (name, case-insensitive); clearing it lists everything.
  */
 export default function FacilitiesPage() {
   const user = getStoredUser();
   const [facilities, setFacilities] = useState<Facility[]>([]);
+  const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -20,18 +22,18 @@ export default function FacilitiesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    listFacilities()
+    listFacilities(search)
       .then((list) => {
         if (!cancelled) setFacilities(list);
       })
       .catch(() => {
-        // A load failure leaves the list empty; creating still works. The
-        // dedicated list/search view (facility-002) handles richer states.
+        // A load failure leaves the list empty; creating still works.
+        if (!cancelled) setFacilities([]);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [search]);
 
   function resetForm(): void {
     setName('');
@@ -70,7 +72,7 @@ export default function FacilitiesPage() {
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
       </p>
 
-      <div className="mt-6">
+      <div className="mt-6 flex items-center gap-4">
         <button
           type="button"
           onClick={() => {
@@ -81,6 +83,14 @@ export default function FacilitiesPage() {
         >
           {showForm ? 'Cancel' : 'Add Facility'}
         </button>
+        <input
+          type="search"
+          aria-label="Search facilities"
+          placeholder="Search facilities by name…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full max-w-xs rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+        />
       </div>
 
       {showForm && (
@@ -148,25 +158,34 @@ export default function FacilitiesPage() {
         </form>
       )}
 
-      <ul className="mt-6 space-y-2">
+      <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
         {facilities.length === 0 ? (
-          <li className="text-slate-500">No facilities yet.</li>
+          <p className="p-4 text-slate-500">
+            {search.trim() ? 'No facilities match your search.' : 'No facilities yet.'}
+          </p>
         ) : (
-          facilities.map((facility) => (
-            <li
-              key={facility._id}
-              className="flex items-center justify-between rounded-md bg-white p-4 shadow"
-            >
-              <div>
-                <p className="font-medium text-slate-800">{facility.name}</p>
-                <p className="text-sm text-slate-500">{facility.address}</p>
-                {facility.phone && <p className="text-sm text-slate-500">{facility.phone}</p>}
-              </div>
-              <span className="text-sm capitalize text-slate-600">{facility.status}</span>
-            </li>
-          ))
+          <table className="w-full text-left">
+            <thead className="border-b border-slate-200 text-sm text-slate-500">
+              <tr>
+                <th className="px-4 py-3 font-medium">Name</th>
+                <th className="px-4 py-3 font-medium">Address</th>
+                <th className="px-4 py-3 font-medium">Phone</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {facilities.map((facility) => (
+                <tr key={facility._id} className="border-b border-slate-100 last:border-0">
+                  <td className="px-4 py-3 font-medium text-slate-800">{facility.name}</td>
+                  <td className="px-4 py-3 text-slate-600">{facility.address}</td>
+                  <td className="px-4 py-3 text-slate-600">{facility.phone ?? '—'}</td>
+                  <td className="px-4 py-3 capitalize text-slate-600">{facility.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
-      </ul>
+      </div>
     </div>
   );
 }

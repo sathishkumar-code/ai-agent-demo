@@ -21,12 +21,13 @@ export interface FacilityInput {
 }
 
 /**
- * GET /api/facilities — the super_admin's facility list. The searchable,
- * fully-populated listing lands in facility-002; for now this returns whatever
- * the endpoint provides so the page can render existing facilities on load.
+ * GET /api/facilities — the super_admin's facility list. An optional `search`
+ * string is sent as a `?search=` query param and filters facilities by name
+ * (case-insensitive) on the server.
  */
-export async function listFacilities(): Promise<Facility[]> {
-  const res = await apiFetch('/api/facilities');
+export async function listFacilities(search?: string): Promise<Facility[]> {
+  const query = search && search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+  const res = await apiFetch(`/api/facilities${query}`);
   const data = (await res.json().catch(() => [])) as Facility[] | { error?: string };
 
   if (!res.ok) {

@@ -9,6 +9,16 @@ vi.mock('../config/env', () => ({
   },
 }));
 
+// This suite tests the auth middleware, not the facilities listing. Since
+// facility-002 made GET /api/facilities query MongoDB, stub the model so the
+// route returns [] without a live database — keeping the focus on the JWT /
+// role checks (401/403/200) rather than persistence.
+vi.mock('../models/facility', () => ({
+  Facility: {
+    find: () => ({ sort: () => Promise.resolve([]) }),
+  },
+}));
+
 import { createApp } from '../app';
 import { signAccessToken } from '../utils/jwt';
 
@@ -18,8 +28,8 @@ import { signAccessToken } from '../utils/jwt';
  * steps 1-4: 401 without a token, 200 with a super_admin token, 403 with an
  * insufficient-role (resident) token, and 401 with a malformed token.
  *
- * No database is needed — the facilities stub returns [] and the middleware
- * only inspects the JWT.
+ * No database is needed — the Facility model is mocked to return [] and the
+ * middleware only inspects the JWT.
  */
 describe('Role-based route protection (integration)', () => {
   const app = createApp();
