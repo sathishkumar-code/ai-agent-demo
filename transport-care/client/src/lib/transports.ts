@@ -1,0 +1,116 @@
+import { ApiError, apiFetch } from './api';
+import type { AmbulatoryStatus } from './residents';
+
+/**
+ * A transport's medical needs. Mirrors the resident's medical profile but adds a
+ * per-trip `specialInstructions` note. When a request omits medicalNeeds the
+ * server defaults them from the resident's profile.
+ */
+export interface TransportMedicalNeeds {
+  wheelchair: boolean;
+  oxygen: boolean;
+  ambulatoryStatus: AmbulatoryStatus;
+  specialInstructions: string;
+}
+
+/** Transport lifecycle status as returned by the API. */
+export type TransportStatus =
+  | 'pending_approval'
+  | 'approved'
+  | 'scheduled'
+  | 'in_progress'
+  | 'completed'
+  | 'cancelled'
+  | 'rejected';
+
+/**
+ * A transport type category as returned by the API. The full CRUD lives in
+ * ttype-001; the transport-request form only needs to read the active types to
+ * populate its dropdown, so it consumes GET /api/transport-types read-only.
+ */
+export interface TransportType {
+  _id: string;
+  name: string;
+  facilityId: string;
+  status: 'active' | 'inactive';
+}
+
+/** Fields staff supply when creating a transport request. */
+export interface TransportInput {
+  residentId: string;
+  transportTypeId: string;
+  date: string;
+  time: string;
+  pickupLocation: string;
+  dropoffLocation: string;
+  returnNeeded: boolean;
+  returnTime?: string;
+  assignedDriverId?: string;
+  outsideAgency?: boolean;
+  /** Optional — the server defaults these from the resident when omitted. */
+  medicalNeeds?: TransportMedicalNeeds;
+  notes?: string;
+}
+
+/** A transport as returned by the API. */
+export interface Transport {
+  _id: string;
+  facilityId: string;
+  residentId: string;
+  transportTypeId: string;
+  date: string;
+  time: string;
+  pickupLocation: string;
+  dropoffLocation: string;
+  returnNeeded: boolean;
+  returnTime?: string;
+  assignedDriverId?: string;
+  outsideAgency: boolean;
+  medicalNeeds: TransportMedicalNeeds;
+  notes?: string;
+  status: TransportStatus;
+  createdBy: string;
+  approvedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * POST /api/transports — creates a transport request (admin or case_manager). A
+ * staff-created request is auto-approved server-side (status 'scheduled' when a
+ * driver/outside agency is set). Surfaces the server's
+ * validation/authorization error message via ApiError so the form can render it.
+ */
+export async function createTransport(input: TransportInput): Promise<Transport> {
+  const res = await apiFetch('/api/transports', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to create transport request.');
+  }
+
+  return data;
+}
+
+/**
+ * GET /api/transport-types — the facility's active transport type categories, used
+ * to populate the transport-request form's type dropdown. This endpoint is owned
+ * by ttype-001; here it is consumed read-only. Surfaces the server's error message
+ * via ApiError.
+ */
+export async function listTransportTypes(): Promise<TransportType[]> {
+  const res = await apiFetch('/api/transport-types');
+  const data = (await res.json().catch(() => [])) as TransportType[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load transport types.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
+}

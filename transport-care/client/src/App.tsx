@@ -4,6 +4,7 @@ import FacilitiesPage from './pages/FacilitiesPage';
 import DashboardPage from './pages/DashboardPage';
 import AdminResidentsPage from './pages/AdminResidentsPage';
 import StaffPage from './pages/StaffPage';
+import TransportsPage from './pages/TransportsPage';
 import ProtectedRoute from './components/ProtectedRoute';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { defaultRouteForRole } from './lib/auth';
@@ -56,6 +57,14 @@ export default function App() {
           element={
             <ProtectedRoute roles={['admin']}>
               <StaffPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/transports"
+          element={
+            <ProtectedRoute roles={['admin', 'case_manager']}>
+              <TransportsPage />
             </ProtectedRoute>
           }
         />
