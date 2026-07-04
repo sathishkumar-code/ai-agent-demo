@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import TransportsPage from './TransportsPage';
 import { AuthProvider } from '../context/AuthContext';
@@ -343,5 +343,152 @@ describe('TransportsPage (resident)', () => {
     // The staff-only roster endpoints are never called for a resident.
     expect(listResidentsSpy).not.toHaveBeenCalled();
     expect(listDriversSpy).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Covers transport-003: the transport list is loaded from the server (role-scoped)
+ * and rendered with populated resident/type/driver columns, and the status and
+ * date-range filters re-query the server.
+ */
+function makeListItem(overrides: Partial<Transport> = {}): Transport {
+  return {
+    _id: 'lt1',
+    facilityId: 'f1',
+    residentId: 'r1',
+    resident: { _id: 'r1', name: 'Alice Resident' },
+    transportTypeId: 'tt1',
+    transportType: { _id: 'tt1', name: 'Physician Visit' },
+    assignedDriverId: 'd1',
+    assignedDriver: { _id: 'd1', name: 'Dave Driver' },
+    date: '2026-07-10',
+    time: '09:00',
+    pickupLocation: 'Sunrise Care',
+    dropoffLocation: 'Dr. Smith Office',
+    returnNeeded: true,
+    returnTime: '11:00',
+    outsideAgency: false,
+    medicalNeeds: {
+      wheelchair: true,
+      oxygen: false,
+      ambulatoryStatus: 'limited_mobility',
+      specialInstructions: '',
+    },
+    notes: 'Annual checkup',
+    status: 'scheduled',
+    createdBy: 'a1',
+    approvedBy: 'a1',
+    createdAt: '2026-07-04T00:00:00.000Z',
+    updatedAt: '2026-07-04T00:00:00.000Z',
+    ...overrides,
+  };
+}
+
+describe('TransportsPage list (transport-003)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'a1', name: 'Ada Admin', role: 'admin', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Physician Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('loads the role-scoped list on mount and shows populated columns', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem(),
+      makeListItem({
+        _id: 'lt2',
+        resident: { _id: 'r2', name: 'Mabel Resident' },
+        residentId: 'r2',
+        transportType: { _id: 'tt2', name: 'Bank Visit' },
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        dropoffLocation: 'First National Bank',
+        status: 'pending_approval',
+      }),
+    ]);
+
+    renderPage();
+
+    // Both rows load, with the populated resident, type and driver names.
+    expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
+    expect(screen.getByText('Mabel Resident')).toBeInTheDocument();
+    expect(screen.getByText('Physician Visit')).toBeInTheDocument();
+    expect(screen.getByText('Bank Visit')).toBeInTheDocument();
+    expect(screen.getByText('Dave Driver')).toBeInTheDocument();
+    // Status is shown per row. Scope to the table so it does not collide with the
+    // status-filter <option> labels of the same text.
+    const table = within(screen.getByRole('table'));
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+    expect(table.getByText('Pending Approval')).toBeInTheDocument();
+    // The pending row has no assigned driver → an em-dash placeholder.
+    expect(table.getByText('—')).toBeInTheDocument();
+  });
+
+  it('re-queries the server when the status filter changes', async () => {
+    const listSpy = vi
+      .spyOn(transportsApi, 'listTransports')
+      .mockResolvedValue([makeListItem({ status: 'pending_approval' })]);
+
+    renderPage();
+
+    // Initial unfiltered load.
+    await waitFor(() => expect(listSpy).toHaveBeenCalledWith({}));
+
+    fireEvent.change(screen.getByLabelText('Filter by status'), {
+      target: { value: 'pending_approval' },
+    });
+
+    await waitFor(() =>
+      expect(listSpy).toHaveBeenCalledWith({ status: 'pending_approval' }),
+    );
+  });
+
+  it('re-queries the server when the date range changes', async () => {
+    const listSpy = vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([makeListItem()]);
+
+    renderPage();
+    await waitFor(() => expect(listSpy).toHaveBeenCalledWith({}));
+
+    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-07-10' } });
+    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-07-12' } });
+
+    await waitFor(() =>
+      expect(listSpy).toHaveBeenCalledWith({ fromDate: '2026-07-10', toDate: '2026-07-12' }),
+    );
+  });
+
+  it('scopes the list to the resident own requests via the server', async () => {
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    const listSpy = vi
+      .spyOn(transportsApi, 'listTransports')
+      .mockResolvedValue([makeListItem({ residentId: 'res1' })]);
+
+    renderPage();
+
+    expect(await screen.findByText('Physician Visit')).toBeInTheDocument();
+    // A resident still loads their (server-scoped) list.
+    expect(listSpy).toHaveBeenCalled();
   });
 });

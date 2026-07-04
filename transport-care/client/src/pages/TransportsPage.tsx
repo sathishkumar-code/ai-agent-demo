@@ -4,11 +4,24 @@ import { listResidents, type Resident } from '../lib/residents';
 import { listAvailableDrivers, type StaffMember } from '../lib/staff';
 import {
   createTransport,
+  listTransports,
   listTransportTypes,
   type Transport,
+  type TransportStatus,
   type TransportType,
 } from '../lib/transports';
 import LogoutButton from '../components/LogoutButton';
+
+/** The transport statuses selectable in the list filter, with display labels. */
+const STATUS_FILTER_OPTIONS: { value: TransportStatus; label: string }[] = [
+  { value: 'pending_approval', label: 'Pending Approval' },
+  { value: 'approved', label: 'Approved' },
+  { value: 'scheduled', label: 'Scheduled' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'cancelled', label: 'Cancelled' },
+  { value: 'rejected', label: 'Rejected' },
+];
 
 /** Human-readable label for a transport status (e.g. 'scheduled' → 'Scheduled'). */
 function statusLabel(status: Transport['status']): string {
@@ -31,8 +44,10 @@ function statusLabel(status: Transport['status']): string {
  * server forces residentId to the logged-in user, strips those fields, and enters
  * the request as "Pending Approval" for a staff member to approve later.
  *
- * The persistent, role-scoped transport list is a later feature (transport-003);
- * here the list is seeded from the requests created in this session.
+ * The list is role-scoped and loaded from the server (transport-003): staff see
+ * every request in their facility, a resident only their own. It supports status
+ * and date-range filters, and each row shows the populated resident, transport
+ * type, and driver names.
  */
 export default function TransportsPage() {
   const user = getStoredUser();
@@ -43,6 +58,11 @@ export default function TransportsPage() {
   const [transportTypes, setTransportTypes] = useState<TransportType[]>([]);
   const [drivers, setDrivers] = useState<StaffMember[]>([]);
   const [showForm, setShowForm] = useState(false);
+
+  // List filters (transport-003), applied server-side.
+  const [statusFilter, setStatusFilter] = useState<TransportStatus | ''>('');
+  const [fromDateFilter, setFromDateFilter] = useState('');
+  const [toDateFilter, setToDateFilter] = useState('');
 
   // Form fields.
   const [residentId, setResidentId] = useState('');
@@ -87,6 +107,22 @@ export default function TransportsPage() {
       cancelled = true;
     };
   }, [isResident]);
+
+  // Load the role-scoped transport list, re-querying whenever a filter changes.
+  // The server scopes the list by role (staff → whole facility, resident → own).
+  useEffect(() => {
+    let cancelled = false;
+    listTransports({
+      status: statusFilter || undefined,
+      fromDate: fromDateFilter || undefined,
+      toDate: toDateFilter || undefined,
+    })
+      .then((list) => !cancelled && setTransports(list))
+      .catch(() => !cancelled && setTransports([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [statusFilter, fromDateFilter, toDateFilter]);
 
   const residentsById = useMemo(
     () => new Map(residents.map((r) => [r._id, r])),
@@ -480,7 +516,56 @@ export default function TransportsPage() {
         </form>
       )}
 
-      <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
+      {/* List filters (transport-003): status and an inclusive date range. */}
+      <div className="mt-6 flex flex-wrap items-end gap-4">
+        <div>
+          <label htmlFor="statusFilter" className="block text-sm font-medium text-slate-700">
+            Filter by status
+          </label>
+          <select
+            id="statusFilter"
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as TransportStatus | '')}
+            className={fieldClass}
+          >
+            <option value="">All statuses</option>
+            {STATUS_FILTER_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="fromDateFilter" className="block text-sm font-medium text-slate-700">
+            From date
+          </label>
+          <input
+            id="fromDateFilter"
+            type="date"
+            aria-label="From date"
+            value={fromDateFilter}
+            onChange={(e) => setFromDateFilter(e.target.value)}
+            className={fieldClass}
+          />
+        </div>
+        <div>
+          <label htmlFor="toDateFilter" className="block text-sm font-medium text-slate-700">
+            To date
+          </label>
+          <input
+            id="toDateFilter"
+            type="date"
+            aria-label="To date"
+            value={toDateFilter}
+            onChange={(e) => setToDateFilter(e.target.value)}
+            className={fieldClass}
+          />
+        </div>
+      </div>
+
+      <div className="mt-4 overflow-hidden rounded-lg bg-white shadow">
         {transports.length === 0 ? (
           <p className="p-4 text-slate-500">No transport requests yet.</p>
         ) : (
@@ -488,10 +573,12 @@ export default function TransportsPage() {
             <thead className="border-b border-slate-200 text-sm text-slate-500">
               <tr>
                 <th className="px-4 py-3 font-medium">Resident</th>
+                <th className="px-4 py-3 font-medium">Type</th>
                 <th className="px-4 py-3 font-medium">Date</th>
                 <th className="px-4 py-3 font-medium">Time</th>
                 <th className="px-4 py-3 font-medium">Pickup</th>
                 <th className="px-4 py-3 font-medium">Dropoff</th>
+                <th className="px-4 py-3 font-medium">Driver</th>
                 <th className="px-4 py-3 font-medium">Status</th>
               </tr>
             </thead>
@@ -499,12 +586,19 @@ export default function TransportsPage() {
               {transports.map((transport) => (
                 <tr key={transport._id} className="border-b border-slate-100 last:border-0">
                   <td className="px-4 py-3 font-medium text-slate-800">
-                    {residentName(transport.residentId)}
+                    {transport.resident?.name ?? residentName(transport.residentId)}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {transport.transportType?.name ?? '—'}
                   </td>
                   <td className="px-4 py-3 text-slate-600">{transport.date}</td>
                   <td className="px-4 py-3 text-slate-600">{transport.time}</td>
                   <td className="px-4 py-3 text-slate-600">{transport.pickupLocation}</td>
                   <td className="px-4 py-3 text-slate-600">{transport.dropoffLocation}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {transport.assignedDriver?.name ??
+                      (transport.outsideAgency ? 'Outside agency' : '—')}
+                  </td>
                   <td className="px-4 py-3 text-slate-600">{statusLabel(transport.status)}</td>
                 </tr>
               ))}

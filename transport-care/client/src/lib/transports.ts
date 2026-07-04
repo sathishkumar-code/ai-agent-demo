@@ -52,6 +52,12 @@ export interface TransportInput {
   notes?: string;
 }
 
+/** A reference populated with its name by the list endpoint (resident/type/driver). */
+export interface PopulatedRef {
+  _id: string;
+  name: string;
+}
+
 /** A transport as returned by the API. */
 export interface Transport {
   _id: string;
@@ -73,6 +79,47 @@ export interface Transport {
   approvedBy?: string;
   createdAt: string;
   updatedAt: string;
+  /**
+   * Populated references, present on the list endpoint (transport-003). The POST
+   * response omits them, so they are optional. `assignedDriver` is null when no
+   * driver is assigned.
+   */
+  resident?: PopulatedRef | null;
+  transportType?: PopulatedRef | null;
+  assignedDriver?: PopulatedRef | null;
+}
+
+/** Optional filters for the transport list (mirrors the server's query params). */
+export interface TransportListFilters {
+  status?: TransportStatus;
+  fromDate?: string;
+  toDate?: string;
+}
+
+/**
+ * GET /api/transports — the role-scoped transport list (transport-003). Staff
+ * (admin/case_manager) receive every request in their facility; a resident
+ * receives only their own. Optional `status` and `fromDate`/`toDate` filters are
+ * sent as query params and applied on the server. Each entry carries the
+ * populated resident, transport type, and assigned driver names. Surfaces the
+ * server's error message via ApiError.
+ */
+export async function listTransports(filters: TransportListFilters = {}): Promise<Transport[]> {
+  const params = new URLSearchParams();
+  if (filters.status) params.set('status', filters.status);
+  if (filters.fromDate && filters.fromDate.trim()) params.set('fromDate', filters.fromDate.trim());
+  if (filters.toDate && filters.toDate.trim()) params.set('toDate', filters.toDate.trim());
+  const query = params.toString();
+
+  const res = await apiFetch(`/api/transports${query ? `?${query}` : ''}`);
+  const data = (await res.json().catch(() => [])) as Transport[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load transport requests.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
 }
 
 /**

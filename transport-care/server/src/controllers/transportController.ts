@@ -8,6 +8,7 @@ import {
 import { TransportType } from '../models/transportType';
 import {
   Transport,
+  type TransportAttributes,
   type TransportDocument,
   type TransportMedicalNeeds,
   type TransportStatus,
@@ -31,6 +32,39 @@ function isValidObjectId(value: unknown): value is string {
 /** True when a value is a HH:MM (24h) time string. */
 function isTimeString(value: unknown): value is string {
   return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.trim());
+}
+
+/**
+ * A reference populated with just its `name` (via `.populate('field', 'name')`).
+ * The lookup lands as a lean sub-object carrying `_id` and `name`.
+ */
+interface PopulatedName {
+  _id: Types.ObjectId | string;
+  name: string;
+}
+
+/** Extracts the id string from a ref that may be a bare ObjectId or a populated doc. */
+function refId(ref: unknown): string | undefined {
+  if (ref === undefined || ref === null) {
+    return undefined;
+  }
+  if (typeof ref === 'object' && '_id' in (ref as Record<string, unknown>)) {
+    return String((ref as { _id: unknown })._id);
+  }
+  return String(ref);
+}
+
+/**
+ * Shapes a populated ref into a `{ _id, name }` object, or null when it is
+ * absent/unpopulated (e.g. a transport with no assigned driver).
+ */
+function refNameObject(ref: unknown): { _id: string; name: string } | null {
+  if (ref && typeof ref === 'object' && '_id' in (ref as Record<string, unknown>) &&
+    'name' in (ref as Record<string, unknown>)) {
+    const populated = ref as PopulatedName;
+    return { _id: String(populated._id), name: populated.name };
+  }
+  return null;
 }
 
 /** Shapes a stored transport into the API projection. */
@@ -329,4 +363,125 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
   });
 
   return res.status(201).json(toTransportResponse(transport));
+}
+
+/**
+ * A lean transport whose reference fields have been populated with `{ _id, name }`
+ * (or left absent). The base scalar fields keep their stored types.
+ */
+type PopulatedLeanTransport = Omit<
+  TransportAttributes,
+  'residentId' | 'transportTypeId' | 'assignedDriverId'
+> & {
+  _id: Types.ObjectId;
+  residentId: unknown;
+  transportTypeId: unknown;
+  assignedDriverId?: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/**
+ * Shapes a populated, lean transport into the list-API projection. Alongside the
+ * scalar id fields (so `residentId` etc. remain the ids), each reference also
+ * carries a populated `{ _id, name }` object — `resident`, `transportType`, and
+ * `assignedDriver` (null when no driver is assigned).
+ */
+function toTransportListEntry(transport: PopulatedLeanTransport): Record<string, unknown> {
+  const needs = transport.medicalNeeds;
+  return {
+    _id: String(transport._id),
+    facilityId: String(transport.facilityId),
+    residentId: refId(transport.residentId),
+    resident: refNameObject(transport.residentId),
+    transportTypeId: refId(transport.transportTypeId),
+    transportType: refNameObject(transport.transportTypeId),
+    assignedDriverId: refId(transport.assignedDriverId),
+    assignedDriver: refNameObject(transport.assignedDriverId),
+    date: transport.date,
+    time: transport.time,
+    pickupLocation: transport.pickupLocation,
+    dropoffLocation: transport.dropoffLocation,
+    returnNeeded: transport.returnNeeded,
+    returnTime: transport.returnTime,
+    outsideAgency: transport.outsideAgency,
+    medicalNeeds: {
+      wheelchair: needs.wheelchair,
+      oxygen: needs.oxygen,
+      ambulatoryStatus: needs.ambulatoryStatus,
+      specialInstructions: needs.specialInstructions,
+    },
+    notes: transport.notes,
+    status: transport.status,
+    createdBy: String(transport.createdBy),
+    approvedBy: transport.approvedBy ? String(transport.approvedBy) : undefined,
+    createdAt: transport.createdAt,
+    updatedAt: transport.updatedAt,
+  };
+}
+
+/**
+ * GET /api/transports
+ *
+ * Returns transport requests scoped by role (transport-003):
+ *
+ * - `admin` / `case_manager` see every request in their own facility.
+ * - `resident` sees only their own requests (`residentId` forced to their id) —
+ *   they cannot view another resident's transports.
+ *
+ * The list is always facility-scoped from the authenticated token (never the
+ * request body); the global super_admin has no facilityId and cannot read
+ * facility-internal data → 403.
+ *
+ * Optional filters, all applied server-side:
+ * - `?status=` — exact transport status (an unknown value simply matches nothing).
+ * - `?fromDate=` / `?toDate=` — inclusive date range. Dates are stored as
+ *   `YYYY-MM-DD` strings, so a lexicographic `$gte`/`$lte` compares correctly.
+ *
+ * Each entry carries the scalar reference ids plus the populated resident name,
+ * transport type name, and assigned driver name (null when unassigned).
+ */
+export async function listTransports(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const isResident = req.user?.role === 'resident';
+
+  // Base scope: this facility, and — for a resident — only their own requests.
+  const filter: Record<string, unknown> = {
+    facilityId: new Types.ObjectId(facilityId),
+  };
+  if (isResident) {
+    filter.residentId = new Types.ObjectId(userId);
+  }
+
+  // Status filter: only accept a plain string (guards against query-object
+  // injection). An unknown status matches nothing via the enum, yielding [].
+  const { status, fromDate, toDate } = req.query;
+  if (typeof status === 'string' && status.trim().length > 0) {
+    filter.status = status.trim();
+  }
+
+  // Inclusive date range over the stored YYYY-MM-DD strings.
+  const dateFilter: Record<string, string> = {};
+  if (typeof fromDate === 'string' && fromDate.trim().length > 0) {
+    dateFilter.$gte = fromDate.trim();
+  }
+  if (typeof toDate === 'string' && toDate.trim().length > 0) {
+    dateFilter.$lte = toDate.trim();
+  }
+  if (Object.keys(dateFilter).length > 0) {
+    filter.date = dateFilter;
+  }
+
+  const transports = (await Transport.find(filter)
+    .populate('residentId', 'name')
+    .populate('transportTypeId', 'name')
+    .populate('assignedDriverId', 'name')
+    .sort({ date: 1, time: 1 })
+    .lean()) as unknown as PopulatedLeanTransport[];
+
+  return res.status(200).json(transports.map(toTransportListEntry));
 }
