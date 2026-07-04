@@ -3,6 +3,7 @@ import { getStoredUser } from '../lib/auth';
 import {
   createStaff,
   listStaff,
+  setDriverAvailability,
   updateStaff,
   type StaffMember,
   type StaffRole,
@@ -44,6 +45,9 @@ export default function StaffPage() {
   const [editContactInfo, setEditContactInfo] = useState('');
   const [editError, setEditError] = useState('');
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
+  // Errors from row-level actions (availability toggle) surface in a page-level
+  // banner, since the Add Staff form's own alert may be closed at the time.
+  const [rowError, setRowError] = useState('');
 
   // Load (and re-query) the facility roster whenever the filters change.
   useEffect(() => {
@@ -120,6 +124,21 @@ export default function StaffPage() {
     }
   }
 
+  /** Flips a driver's availability, which drives transport-form driver dropdowns. */
+  async function handleToggleAvailability(member: StaffMember): Promise<void> {
+    if (!member.driverProfile) return;
+    setRowError('');
+    setRowBusyId(member._id);
+    try {
+      const updated = await setDriverAvailability(member._id, !member.driverProfile.isAvailable);
+      setStaff((prev) => prev.map((m) => (m._id === updated._id ? updated : m)));
+    } catch (err) {
+      setRowError(err instanceof Error ? err.message : 'Failed to update availability.');
+    } finally {
+      setRowBusyId(null);
+    }
+  }
+
   /** Flips a member's status between active and inactive. */
   async function handleToggleStatus(member: StaffMember): Promise<void> {
     setError('');
@@ -176,6 +195,12 @@ export default function StaffPage() {
           <option value="driver">Driver</option>
         </select>
       </div>
+
+      {rowError && (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {rowError}
+        </p>
+      )}
 
       {showForm && (
         <form
@@ -383,11 +408,22 @@ export default function StaffPage() {
                     <td className="px-4 py-3 text-slate-600">{member.username}</td>
                     <td className="px-4 py-3 text-slate-600">{member.contactInfo ?? '—'}</td>
                     <td className="px-4 py-3 text-slate-600">
-                      {member.driverProfile
-                        ? member.driverProfile.isAvailable
-                          ? 'Yes'
-                          : 'No'
-                        : '—'}
+                      {member.driverProfile ? (
+                        <div className="flex items-center gap-2">
+                          <span>{member.driverProfile.isAvailable ? 'Yes' : 'No'}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleAvailability(member)}
+                            disabled={busy}
+                            title={`Toggle availability for ${member.name}`}
+                            className="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            {member.driverProfile.isAvailable ? 'Mark unavailable' : 'Mark available'}
+                          </button>
+                        </div>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-600">{member.status}</td>
                     <td className="px-4 py-3">

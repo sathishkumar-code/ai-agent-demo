@@ -284,3 +284,84 @@ export async function updateStaff(req: Request, res: Response): Promise<Response
 
   return res.status(200).json(toStaffResponse(member));
 }
+
+/**
+ * PATCH /api/staff/:id/availability
+ *
+ * Toggles a driver's availability (admin only, enforced by the route's authorize
+ * guard). Only drivers have availability — a non-driver target returns 400. The
+ * target is looked up scoped to the acting admin's own facility (the facilityId
+ * comes from the authenticated token, never the request), so an admin can only
+ * ever toggle a driver inside their own facility; a driver in another facility
+ * (or any non-existent id) returns 404, closing any cross-facility leak.
+ *
+ * - `isAvailable` is required and must be a boolean → 400 otherwise.
+ * - Flipping to `false` removes the driver from GET /api/staff/drivers/available
+ *   (and therefore from transport-request driver dropdowns); `true` restores them.
+ *
+ * The response is an explicit projection so passwordHash never leaks.
+ */
+export async function setDriverAvailability(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Staff member not found' });
+  }
+
+  const { isAvailable } = req.body ?? {};
+  if (typeof isAvailable !== 'boolean') {
+    return res.status(400).json({ error: 'isAvailable must be a boolean' });
+  }
+
+  // Facility-scoped lookup: an admin can only reach their own facility's staff.
+  const member = await User.findOne({
+    _id: id,
+    facilityId: new Types.ObjectId(facilityId),
+    role: { $in: CREATABLE_STAFF_ROLES },
+  });
+  if (!member) {
+    return res.status(404).json({ error: 'Staff member not found' });
+  }
+
+  // Availability is a driver-only concept.
+  if (member.role !== 'driver') {
+    return res.status(400).json({ error: 'User is not a driver' });
+  }
+
+  member.driverProfile = { isAvailable };
+  await member.save();
+
+  return res.status(200).json(toStaffResponse(member));
+}
+
+/**
+ * GET /api/staff/drivers/available
+ *
+ * Lists the drivers in the acting admin's facility who are currently available
+ * (admin only, enforced by the route's authorize guard). This is the source for
+ * transport-request driver dropdowns, so it returns only drivers whose
+ * `driverProfile.isAvailable === true` (hard constraint) and who are active — a
+ * deactivated driver can't be assigned a transport. The facilityId is taken from
+ * the authenticated token, never the request, so no cross-facility leak.
+ *
+ * Each entry is an explicit projection so passwordHash never leaves the server.
+ */
+export async function listAvailableDrivers(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const drivers = await User.find({
+    facilityId: new Types.ObjectId(facilityId),
+    role: 'driver',
+    status: 'active',
+    'driverProfile.isAvailable': true,
+  }).sort({ name: 1 });
+
+  return res.status(200).json(drivers.map(toStaffResponse));
+}

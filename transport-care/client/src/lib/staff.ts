@@ -105,3 +105,44 @@ export async function updateStaff(id: string, input: StaffUpdate): Promise<Staff
 
   return data;
 }
+
+/**
+ * PATCH /api/staff/:id/availability — toggles a driver's availability (admin only,
+ * driver role only). Returns the updated driver. Surfaces the server's error
+ * message (e.g. "User is not a driver") via ApiError so the UI can render it.
+ */
+export async function setDriverAvailability(
+  id: string,
+  isAvailable: boolean,
+): Promise<StaffMember> {
+  const res = await apiFetch(`/api/staff/${id}/availability`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ isAvailable }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as StaffMember & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to update availability.');
+  }
+
+  return data;
+}
+
+/**
+ * GET /api/staff/drivers/available — the admin's facility-scoped list of drivers
+ * whose availability is on (admin only). This is the source for transport-request
+ * driver dropdowns. Surfaces the server's error message via ApiError.
+ */
+export async function listAvailableDrivers(): Promise<StaffMember[]> {
+  const res = await apiFetch('/api/staff/drivers/available');
+  const data = (await res.json().catch(() => [])) as StaffMember[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load available drivers.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
+}

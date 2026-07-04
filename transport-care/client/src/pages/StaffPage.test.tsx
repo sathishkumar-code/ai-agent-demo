@@ -218,6 +218,55 @@ describe('StaffPage', () => {
     expect(disabled).toHaveLength(1);
   });
 
+  it('toggles a driver availability and reflects the change (staff-004 step 5)', async () => {
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({
+        _id: 's3',
+        name: 'Dave Driver',
+        role: 'driver',
+        driverProfile: { isAvailable: true },
+      }),
+    ]);
+    const availabilitySpy = vi.spyOn(staff, 'setDriverAvailability').mockResolvedValue(
+      member({
+        _id: 's3',
+        name: 'Dave Driver',
+        role: 'driver',
+        driverProfile: { isAvailable: false },
+      }),
+    );
+
+    renderPage();
+    expect(await screen.findByText('Dave Driver')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark unavailable' }));
+
+    // The action flips to "Mark available" once the driver is unavailable.
+    expect(await screen.findByRole('button', { name: 'Mark available' })).toBeInTheDocument();
+    expect(availabilitySpy).toHaveBeenCalledWith('s3', false);
+  });
+
+  it('surfaces a server error when an availability toggle is rejected', async () => {
+    vi.spyOn(staff, 'listStaff').mockResolvedValue([
+      member({
+        _id: 's3',
+        name: 'Dave Driver',
+        role: 'driver',
+        driverProfile: { isAvailable: true },
+      }),
+    ]);
+    vi.spyOn(staff, 'setDriverAvailability').mockRejectedValue(
+      new ApiError(400, 'User is not a driver'),
+    );
+
+    renderPage();
+    expect(await screen.findByText('Dave Driver')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark unavailable' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('User is not a driver');
+  });
+
   it('surfaces a server error when an update is rejected', async () => {
     vi.spyOn(staff, 'listStaff').mockResolvedValue([
       member({ _id: 's2', name: 'Bob CM', contactInfo: 'bob@test.com' }),
