@@ -1,7 +1,7 @@
 import bcrypt from 'bcrypt';
 import { Types } from 'mongoose';
 import type { Request, Response } from 'express';
-import { User } from '../models/user';
+import { User, type UserDocument } from '../models/user';
 
 /** Cost factor for bcrypt password hashing (hard constraint: 12 rounds). */
 const BCRYPT_ROUNDS = 12;
@@ -18,6 +18,78 @@ type CreatableStaffRole = (typeof CREATABLE_STAFF_ROLES)[number];
 /** Narrows an unknown value to a role an admin is allowed to create. */
 function isCreatableStaffRole(value: unknown): value is CreatableStaffRole {
   return typeof value === 'string' && (CREATABLE_STAFF_ROLES as readonly string[]).includes(value);
+}
+
+/** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Shapes a stored user into the staff-list projection, never leaking passwordHash. */
+function toStaffResponse(member: UserDocument): Record<string, unknown> {
+  return {
+    _id: member.id,
+    name: member.name,
+    username: member.username,
+    role: member.role,
+    contactInfo: member.contactInfo,
+    facilityId: member.facilityId?.toString(),
+    status: member.status,
+    ...(member.driverProfile
+      ? { driverProfile: { isAvailable: member.driverProfile.isAvailable } }
+      : {}),
+    createdAt: member.createdAt,
+    updatedAt: member.updatedAt,
+  };
+}
+
+/**
+ * GET /api/staff
+ *
+ * Lists the staff in the acting admin's facility (admin only, enforced by the
+ * route's authorize guard). The facilityId is taken from the authenticated token,
+ * never the request, so an admin only ever sees their own facility's staff (no
+ * cross-facility leak). Results are limited to the staff roles (admin,
+ * case_manager, driver): super_admin is never facility-scoped and residents have
+ * their own listing (GET /api/residents), so neither appears here.
+ *
+ * - `?search=` filters by name, case-insensitively (regex-escaped so
+ *   metacharacters match literally).
+ * - `?role=` narrows to a single staff role; an unknown/non-staff role yields an
+ *   empty list rather than silently ignoring the filter.
+ *
+ * Each entry is an explicit projection (name, role, contactInfo, status, and
+ * driverProfile for drivers) so passwordHash never leaves the server.
+ */
+export async function listStaff(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { search, role } = req.query;
+
+  const filter: Record<string, unknown> = {
+    facilityId: new Types.ObjectId(facilityId),
+  };
+
+  // Restrict to a single staff role when asked; an unknown role matches nobody.
+  if (typeof role === 'string' && role.trim()) {
+    if (!isCreatableStaffRole(role)) {
+      return res.status(200).json([]);
+    }
+    filter.role = role;
+  } else {
+    filter.role = { $in: CREATABLE_STAFF_ROLES };
+  }
+
+  if (typeof search === 'string' && search.trim()) {
+    filter.name = { $regex: escapeRegExp(search.trim()), $options: 'i' };
+  }
+
+  const staff = await User.find(filter).sort({ name: 1 });
+
+  return res.status(200).json(staff.map(toStaffResponse));
 }
 
 /**

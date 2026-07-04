@@ -27,6 +27,34 @@ export interface StaffMember {
   updatedAt: string;
 }
 
+/** Optional filters for the staff roster (mirrors the server's ?search= / ?role=). */
+export interface StaffListFilters {
+  search?: string;
+  role?: StaffRole;
+}
+
+/**
+ * GET /api/staff — the admin's facility-scoped staff roster (admin only). Optional
+ * `search` (name, case-insensitive) and `role` filters are sent as query params
+ * and applied on the server. Surfaces the server's error message via ApiError.
+ */
+export async function listStaff(filters: StaffListFilters = {}): Promise<StaffMember[]> {
+  const params = new URLSearchParams();
+  if (filters.search && filters.search.trim()) params.set('search', filters.search.trim());
+  if (filters.role) params.set('role', filters.role);
+  const query = params.toString();
+
+  const res = await apiFetch(`/api/staff${query ? `?${query}` : ''}`);
+  const data = (await res.json().catch(() => [])) as StaffMember[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load staff.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
+}
+
 /**
  * POST /api/staff — creates a staff member scoped to the admin's facility (admin
  * only). Surfaces the server's validation/authorization/conflict error message

@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { getStoredUser } from '../lib/auth';
-import { createStaff, type StaffMember, type StaffRole } from '../lib/staff';
+import { createStaff, listStaff, type StaffMember, type StaffRole } from '../lib/staff';
 import LogoutButton from '../components/LogoutButton';
 
 /** Human-readable labels for the roles an admin can create. */
@@ -12,13 +12,16 @@ const ROLE_LABELS: Record<StaffRole, string> = {
 
 /**
  * Admin-only Staff Management page. Renders an "Add Staff" form (name, role,
- * contact info, username, password) that posts to POST /api/staff, plus a table
- * of the staff created in this session — a newly added member appears in the
- * list on submit. The searchable server-backed roster lands in staff-002.
+ * contact info, username, password) that posts to POST /api/staff, plus the
+ * facility's staff roster loaded from GET /api/staff. A search box (name,
+ * case-insensitive) and a role dropdown re-query the server; a newly added
+ * member also appears in the list on submit.
  */
 export default function StaffPage() {
   const user = getStoredUser();
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState<StaffRole | ''>('');
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [role, setRole] = useState<StaffRole>('case_manager');
@@ -27,6 +30,22 @@ export default function StaffPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Load (and re-query) the facility roster whenever the filters change.
+  useEffect(() => {
+    let cancelled = false;
+    listStaff({ search, role: roleFilter || undefined })
+      .then((list) => {
+        if (!cancelled) setStaff(list);
+      })
+      .catch(() => {
+        // A load failure leaves the list empty; adding still works.
+        if (!cancelled) setStaff([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [search, roleFilter]);
 
   function resetForm(): void {
     setName('');
@@ -63,7 +82,7 @@ export default function StaffPage() {
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
       </p>
 
-      <div className="mt-6">
+      <div className="mt-6 flex flex-wrap items-center gap-4">
         <button
           type="button"
           onClick={() => {
@@ -74,6 +93,25 @@ export default function StaffPage() {
         >
           {showForm ? 'Cancel' : 'Add Staff'}
         </button>
+        <input
+          type="search"
+          aria-label="Search staff"
+          placeholder="Search staff by name…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full max-w-xs rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+        />
+        <select
+          aria-label="Filter by role"
+          value={roleFilter}
+          onChange={(e) => setRoleFilter(e.target.value as StaffRole | '')}
+          className="rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+        >
+          <option value="">All roles</option>
+          <option value="admin">Admin</option>
+          <option value="case_manager">Case Manager</option>
+          <option value="driver">Driver</option>
+        </select>
       </div>
 
       {showForm && (
@@ -177,7 +215,9 @@ export default function StaffPage() {
 
       <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
         {staff.length === 0 ? (
-          <p className="p-4 text-slate-500">No staff added yet.</p>
+          <p className="p-4 text-slate-500">
+            {search.trim() || roleFilter ? 'No staff match your filters.' : 'No staff added yet.'}
+          </p>
         ) : (
           <table className="w-full text-left">
             <thead className="border-b border-slate-200 text-sm text-slate-500">
