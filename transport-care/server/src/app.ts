@@ -1,5 +1,6 @@
 import express, { type Express } from 'express';
 import cors from 'cors';
+import { getDatabaseStatus } from './config/database';
 
 /**
  * Builds the Express application. Kept separate from the HTTP listener so tests
@@ -12,7 +13,7 @@ export function createApp(): Express {
   app.use(express.json());
 
   app.get('/api/health', (_req, res) => {
-    res.status(200).json({ status: 'ok' });
+    res.status(200).json({ status: 'ok', db: getDatabaseStatus() });
   });
 
   return app;
