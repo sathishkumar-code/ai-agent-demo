@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { getStoredUser } from '../lib/auth';
 import {
   createResident,
+  listResidents,
   type AmbulatoryStatus,
   type Resident,
 } from '../lib/residents';
@@ -14,6 +15,13 @@ const AMBULATORY_LABELS: Record<AmbulatoryStatus, string> = {
   limited_mobility: 'Limited mobility',
 };
 
+/** Renders an ISO admission date as a plain YYYY-MM-DD, or a dash if unset. */
+function formatAdmissionDate(value: string): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toISOString().slice(0, 10);
+}
+
 /**
  * Admin-only Residents page. Renders an "Add Resident" form capturing the
  * resident's account (name, username, password) and medical profile (dob, room,
@@ -23,6 +31,8 @@ const AMBULATORY_LABELS: Record<AmbulatoryStatus, string> = {
 export default function AdminResidentsPage() {
   const user = getStoredUser();
   const [residents, setResidents] = useState<Resident[]>([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | ''>('');
   const [showForm, setShowForm] = useState(false);
 
   // Account fields.
@@ -45,6 +55,22 @@ export default function AdminResidentsPage() {
 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Load (and re-query) the facility roster whenever the filters change.
+  useEffect(() => {
+    let cancelled = false;
+    listResidents({ search, status: statusFilter || undefined })
+      .then((list) => {
+        if (!cancelled) setResidents(list);
+      })
+      .catch(() => {
+        // A load failure leaves the list empty; adding still works.
+        if (!cancelled) setResidents([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [search, statusFilter]);
 
   function resetForm(): void {
     setName('');
@@ -106,7 +132,7 @@ export default function AdminResidentsPage() {
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
       </p>
 
-      <div className="mt-6">
+      <div className="mt-6 flex flex-wrap items-center gap-4">
         <button
           type="button"
           onClick={() => {
@@ -117,6 +143,24 @@ export default function AdminResidentsPage() {
         >
           {showForm ? 'Cancel' : 'Add Resident'}
         </button>
+        <input
+          type="search"
+          aria-label="Search residents"
+          placeholder="Search residents by name…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full max-w-xs rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+        />
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'active' | 'inactive' | '')}
+          className="rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none"
+        >
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
       </div>
 
       {showForm && (
@@ -332,14 +376,18 @@ export default function AdminResidentsPage() {
 
       <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
         {residents.length === 0 ? (
-          <p className="p-4 text-slate-500">No residents added yet.</p>
+          <p className="p-4 text-slate-500">
+            {search.trim() || statusFilter
+              ? 'No residents match your filters.'
+              : 'No residents added yet.'}
+          </p>
         ) : (
           <table className="w-full text-left">
             <thead className="border-b border-slate-200 text-sm text-slate-500">
               <tr>
                 <th className="px-4 py-3 font-medium">Name</th>
-                <th className="px-4 py-3 font-medium">Username</th>
                 <th className="px-4 py-3 font-medium">Room</th>
+                <th className="px-4 py-3 font-medium">Admission Date</th>
                 <th className="px-4 py-3 font-medium">Mobility</th>
                 <th className="px-4 py-3 font-medium">Status</th>
               </tr>
@@ -348,9 +396,11 @@ export default function AdminResidentsPage() {
               {residents.map((resident) => (
                 <tr key={resident._id} className="border-b border-slate-100 last:border-0">
                   <td className="px-4 py-3 font-medium text-slate-800">{resident.name}</td>
-                  <td className="px-4 py-3 text-slate-600">{resident.username}</td>
                   <td className="px-4 py-3 text-slate-600">
                     {resident.residentProfile.roomNumber}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {formatAdmissionDate(resident.residentProfile.admissionDate)}
                   </td>
                   <td className="px-4 py-3 text-slate-600">
                     {AMBULATORY_LABELS[resident.residentProfile.medicalNeeds.ambulatoryStatus]}

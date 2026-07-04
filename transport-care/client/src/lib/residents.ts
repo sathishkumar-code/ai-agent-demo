@@ -47,6 +47,35 @@ export interface Resident {
   updatedAt: string;
 }
 
+/** Optional filters for the resident roster (mirrors the server's ?search= / ?status=). */
+export interface ResidentListFilters {
+  search?: string;
+  status?: 'active' | 'inactive';
+}
+
+/**
+ * GET /api/residents — the admin's facility-scoped resident roster (admin only).
+ * Optional `search` (name, case-insensitive) and `status` filters are sent as
+ * query params and applied on the server. Surfaces the server's error message
+ * via ApiError.
+ */
+export async function listResidents(filters: ResidentListFilters = {}): Promise<Resident[]> {
+  const params = new URLSearchParams();
+  if (filters.search && filters.search.trim()) params.set('search', filters.search.trim());
+  if (filters.status) params.set('status', filters.status);
+  const query = params.toString();
+
+  const res = await apiFetch(`/api/residents${query ? `?${query}` : ''}`);
+  const data = (await res.json().catch(() => [])) as Resident[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load residents.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
+}
+
 /**
  * POST /api/residents — creates a resident (with a medical profile) scoped to the
  * admin's facility (admin only). Surfaces the server's

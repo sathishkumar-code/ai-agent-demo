@@ -1,16 +1,52 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import AdminResidentsPage from './AdminResidentsPage';
 import { AuthProvider } from '../context/AuthContext';
 import { ApiError } from '../lib/api';
 import * as residents from '../lib/residents';
+import type { Resident, ResidentProfile } from '../lib/residents';
+
+/** Builds a Resident API object for the roster mocks. */
+function makeResident(
+  overrides: Omit<Partial<Resident>, 'residentProfile'> & {
+    name: string;
+    _id: string;
+    residentProfile?: Partial<ResidentProfile>;
+  },
+): Resident {
+  return {
+    _id: overrides._id,
+    name: overrides.name,
+    username: overrides.username ?? overrides.name.toLowerCase(),
+    role: 'resident',
+    facilityId: 'f1',
+    status: overrides.status ?? 'active',
+    residentProfile: {
+      dob: '1945-03-15',
+      roomNumber: overrides.residentProfile?.roomNumber ?? '101',
+      admissionDate: overrides.residentProfile?.admissionDate ?? '2026-01-10',
+      medicalNeeds: overrides.residentProfile?.medicalNeeds ?? {
+        wheelchair: false,
+        oxygen: false,
+        ambulatoryStatus: 'ambulatory',
+      },
+      emergencyContact: overrides.residentProfile?.emergencyContact ?? {
+        name: 'Kin',
+        phone: '555-0000',
+        relationship: 'Child',
+      },
+    },
+    createdAt: '2026-07-04T00:00:00.000Z',
+    updatedAt: '2026-07-04T00:00:00.000Z',
+  };
+}
 
 /**
- * Covers resident-001 verification step 5 at the component level: an admin opens
- * the Add Resident form, fills every field (account + medical profile +
- * emergency contact), submits, and the new resident appears in the roster. Also
- * confirms a server error (e.g. 409 duplicate) is surfaced without adding a row.
+ * Covers resident-001 (Add Resident form → roster) and resident-002 (the roster
+ * is loaded from GET /api/residents on mount and re-queried as the admin searches
+ * by name and filters by status). The table shows name, room, admission date, and
+ * status per the resident-002 spec.
  */
 describe('AdminResidentsPage', () => {
   beforeEach(() => {
@@ -54,31 +90,102 @@ describe('AdminResidentsPage', () => {
     fireEvent.click(submitButtons[submitButtons.length - 1]);
   }
 
-  it('adds the newly created resident to the roster on submit', async () => {
-    const createSpy = vi.spyOn(residents, 'createResident').mockResolvedValue({
-      _id: 'r1',
-      name: 'Alice Resident',
-      username: 'alice',
-      role: 'resident',
-      facilityId: 'f1',
-      status: 'active',
-      residentProfile: {
-        dob: '1945-03-15',
-        roomNumber: '101',
-        admissionDate: '2026-01-10',
-        medicalNeeds: { wheelchair: true, oxygen: false, ambulatoryStatus: 'limited_mobility' },
-        emergencyContact: { name: 'Bob Family', phone: '555-0200', relationship: 'Son' },
-      },
-      createdAt: '2026-07-04T00:00:00.000Z',
-      updatedAt: '2026-07-04T00:00:00.000Z',
+  it('loads the roster on mount with name, room, admission date, and status', async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([
+      makeResident({
+        _id: 'r1',
+        name: 'Alice Resident',
+        residentProfile: {
+          roomNumber: '101',
+          admissionDate: '2026-01-10',
+          dob: '1945-03-15',
+          medicalNeeds: { wheelchair: false, oxygen: false, ambulatoryStatus: 'ambulatory' },
+          emergencyContact: { name: 'Kin', phone: '555-0000', relationship: 'Child' },
+        },
+      }),
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
+    expect(screen.getByText('101')).toBeInTheDocument();
+    expect(screen.getByText('2026-01-10')).toBeInTheDocument();
+    expect(screen.getByText('active')).toBeInTheDocument();
+  });
+
+  it('re-queries the server with the search term and shows only matches', async () => {
+    const listSpy = vi.spyOn(residents, 'listResidents').mockImplementation(async (filters) => {
+      if (filters?.search === 'alice') {
+        return [makeResident({ _id: 'r1', name: 'Alice Resident' })];
+      }
+      return [
+        makeResident({ _id: 'r1', name: 'Alice Resident' }),
+        makeResident({ _id: 'r2', name: 'Bob Resident', residentProfile: { roomNumber: '102' } }),
+      ];
     });
+
+    renderPage();
+
+    expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
+    expect(await screen.findByText('Bob Resident')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Search residents'), { target: { value: 'alice' } });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Bob Resident')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Alice Resident')).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith({ search: 'alice', status: undefined });
+  });
+
+  it('filters the roster by status', async () => {
+    const listSpy = vi.spyOn(residents, 'listResidents').mockImplementation(async (filters) => {
+      if (filters?.status === 'inactive') {
+        return [makeResident({ _id: 'r3', name: 'Carol Resident', status: 'inactive' })];
+      }
+      return [
+        makeResident({ _id: 'r1', name: 'Alice Resident', status: 'active' }),
+        makeResident({ _id: 'r3', name: 'Carol Resident', status: 'inactive' }),
+      ];
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'inactive' } });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Alice Resident')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Carol Resident')).toBeInTheDocument();
+    expect(listSpy).toHaveBeenCalledWith({ search: '', status: 'inactive' });
+  });
+
+  it('adds the newly created resident to the roster on submit', async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([]);
+    const createSpy = vi.spyOn(residents, 'createResident').mockResolvedValue(
+      makeResident({
+        _id: 'r1',
+        name: 'Alice Resident',
+        username: 'alice',
+        status: 'active',
+        residentProfile: {
+          roomNumber: '101',
+          admissionDate: '2026-01-10',
+          dob: '1945-03-15',
+          medicalNeeds: { wheelchair: true, oxygen: false, ambulatoryStatus: 'limited_mobility' },
+          emergencyContact: { name: 'Bob Family', phone: '555-0200', relationship: 'Son' },
+        },
+      }),
+    );
 
     renderPage();
     fillAndSubmit();
 
     expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
-    expect(screen.getByText('alice')).toBeInTheDocument();
     expect(screen.getByText('101')).toBeInTheDocument();
+    expect(screen.getByText('2026-01-10')).toBeInTheDocument();
     expect(screen.getByText('Limited mobility')).toBeInTheDocument();
 
     // The whole nested payload is forwarded to the API.
@@ -97,6 +204,7 @@ describe('AdminResidentsPage', () => {
   });
 
   it('surfaces a server error (e.g. duplicate username) without adding a row', async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([]);
     vi.spyOn(residents, 'createResident').mockRejectedValue(
       new ApiError(409, 'Username is already taken'),
     );

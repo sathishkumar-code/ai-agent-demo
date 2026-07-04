@@ -3,10 +3,12 @@ import { Types } from 'mongoose';
 import type { Request, Response } from 'express';
 import {
   AMBULATORY_STATUSES,
+  USER_STATUSES,
   User,
   type AmbulatoryStatus,
   type ResidentProfile,
   type UserDocument,
+  type UserStatus,
 } from '../models/user';
 
 /** Cost factor for bcrypt password hashing (hard constraint: 12 rounds). */
@@ -15,6 +17,16 @@ const BCRYPT_ROUNDS = 12;
 /** Narrows an unknown value to a valid ambulatory status. */
 function isAmbulatoryStatus(value: unknown): value is AmbulatoryStatus {
   return typeof value === 'string' && (AMBULATORY_STATUSES as readonly string[]).includes(value);
+}
+
+/** Narrows an unknown value to a valid account status. */
+function isUserStatus(value: unknown): value is UserStatus {
+  return typeof value === 'string' && (USER_STATUSES as readonly string[]).includes(value);
+}
+
+/** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /** True when a value is a present, non-blank string. */
@@ -61,6 +73,55 @@ function toResidentResponse(resident: UserDocument): Record<string, unknown> {
     createdAt: resident.createdAt,
     updatedAt: resident.updatedAt,
   };
+}
+
+/**
+ * GET /api/residents
+ *
+ * Lists the residents in the acting admin's facility (admin only, enforced by the
+ * route's authorize guard). The facilityId is taken from the authenticated token,
+ * never the request, so an admin only ever sees their own facility's residents (no
+ * cross-facility leak). Results are limited to role `resident`, so staff and the
+ * global super_admin never appear here.
+ *
+ * - `?search=` filters by name, case-insensitively (regex-escaped so
+ *   metacharacters match literally).
+ * - `?status=` narrows to 'active' or 'inactive'; an unknown status yields an
+ *   empty list rather than silently ignoring the filter.
+ *
+ * Each entry is the standard resident projection (name, residentProfile with
+ * roomNumber/admissionDate, status, …) so passwordHash never leaves the server.
+ */
+export async function listResidents(req: Request, res: Response): Promise<Response> {
+  // The acting admin's facility scopes the listing. Facility-scoped admins always
+  // carry a facilityId; its absence means a mis-scoped caller (e.g. super_admin).
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { search, status } = req.query;
+
+  const filter: Record<string, unknown> = {
+    facilityId: new Types.ObjectId(facilityId),
+    role: 'resident',
+  };
+
+  // Narrow to a single status when asked; an unknown status matches nobody.
+  if (typeof status === 'string' && status.trim()) {
+    if (!isUserStatus(status)) {
+      return res.status(200).json([]);
+    }
+    filter.status = status;
+  }
+
+  if (typeof search === 'string' && search.trim()) {
+    filter.name = { $regex: escapeRegExp(search.trim()), $options: 'i' };
+  }
+
+  const residents = await User.find(filter).sort({ name: 1 });
+
+  return res.status(200).json(residents.map(toResidentResponse));
 }
 
 /**
