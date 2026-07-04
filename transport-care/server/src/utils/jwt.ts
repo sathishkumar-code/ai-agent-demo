@@ -35,7 +35,21 @@ export function signRefreshToken(payload: TokenPayload): string {
  * middleware) translate any throw into a 401.
  */
 export function verifyAccessToken(token: string): TokenPayload {
-  const decoded = jwt.verify(token, env.jwtSecret);
+  return verifyToken(token, env.jwtSecret);
+}
+
+/**
+ * Verifies a refresh token's signature/expiry with JWT_REFRESH_SECRET and
+ * returns its claims. Throws on a missing, malformed, expired, or wrong-key
+ * token; the refresh endpoint translates any throw into a 401.
+ */
+export function verifyRefreshToken(token: string): TokenPayload {
+  return verifyToken(token, env.jwtRefreshSecret);
+}
+
+/** Shared verification + claim-shape validation for both token kinds. */
+function verifyToken(token: string, secret: string): TokenPayload {
+  const decoded = jwt.verify(token, secret);
 
   // A string payload means the token was signed with a non-object body, which
   // our signing helpers never produce — treat it as invalid.

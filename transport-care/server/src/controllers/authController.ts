@@ -1,7 +1,12 @@
 import bcrypt from 'bcrypt';
 import type { Request, Response } from 'express';
 import { User } from '../models/user';
-import { signAccessToken, signRefreshToken, type TokenPayload } from '../utils/jwt';
+import {
+  signAccessToken,
+  signRefreshToken,
+  verifyRefreshToken,
+  type TokenPayload,
+} from '../utils/jwt';
 
 /**
  * POST /api/auth/login
@@ -58,4 +63,42 @@ export async function login(req: Request, res: Response): Promise<Response> {
       facilityId: payload.facilityId,
     },
   });
+}
+
+/**
+ * POST /api/auth/refresh
+ *
+ * Exchanges a valid refresh token for a fresh 15-minute access token so the
+ * client can stay signed in across the 7-day refresh window without
+ * re-entering credentials.
+ *
+ * A missing, malformed, expired, or wrong-key refresh token returns an
+ * identical 401 (no detail on why it failed).
+ *
+ * The endpoint is intentionally stateless: it trusts a cryptographically valid
+ * refresh token and re-issues from its claims. Server-side revocation of
+ * refresh tokens lands with logout (auth-004); until then there is no token
+ * store to consult.
+ */
+export function refresh(req: Request, res: Response): Response {
+  const { refreshToken } = req.body ?? {};
+
+  if (typeof refreshToken !== 'string' || !refreshToken) {
+    return res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
+
+  let payload: TokenPayload;
+  try {
+    payload = verifyRefreshToken(refreshToken);
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired refresh token' });
+  }
+
+  const accessToken = signAccessToken({
+    userId: payload.userId,
+    role: payload.role,
+    facilityId: payload.facilityId,
+  });
+
+  return res.status(200).json({ accessToken });
 }

@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import {
   clearSession as clearStoredSession,
-  getStoredUser,
+  loadPersistedUser,
   storeSession,
   type AuthUser,
   type LoginResponse,
@@ -20,11 +20,13 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 /**
  * Holds the authenticated user in React state so route guards re-render when
- * auth changes. State is seeded from localStorage on mount so a page reload
- * keeps the user signed in within the token window.
+ * auth changes. State is seeded from localStorage on mount so a page reload —
+ * or reopening the tab within the 7-day refresh window — keeps the user signed
+ * in. If the refresh token is gone, the seed is null and guards send them to
+ * /login.
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(() => getStoredUser());
+  const [user, setUser] = useState<AuthUser | null>(() => loadPersistedUser());
 
   const value = useMemo<AuthContextValue>(
     () => ({
