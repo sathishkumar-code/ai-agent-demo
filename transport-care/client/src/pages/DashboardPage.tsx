@@ -1,9 +1,11 @@
+import { Link } from 'react-router-dom';
 import { getStoredUser } from '../lib/auth';
 import LogoutButton from '../components/LogoutButton';
 
 /**
  * Placeholder landing page for non-super_admin roles after login. Role-specific
- * dashboards are implemented in features dash-001 and dash-002.
+ * dashboards are implemented in features dash-001 and dash-002. Admins get a link
+ * into Staff Management (staff-001).
  */
 export default function DashboardPage() {
   const user = getStoredUser();
@@ -16,6 +18,17 @@ export default function DashboardPage() {
       <p className="mt-2 text-slate-500">
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
       </p>
+
+      {user?.role === 'admin' && (
+        <nav className="mt-6 flex gap-3">
+          <Link
+            to="/admin/staff"
+            className="rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700"
+          >
+            Staff Management
+          </Link>
+        </nav>
+      )}
     </div>
   );
 }
