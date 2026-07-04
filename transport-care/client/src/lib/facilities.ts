@@ -20,6 +20,14 @@ export interface FacilityInput {
   phone?: string;
 }
 
+/** Fields the super_admin may change when editing/deactivating a facility. */
+export interface FacilityUpdate {
+  name?: string;
+  address?: string;
+  phone?: string;
+  status?: FacilityStatus;
+}
+
 /**
  * GET /api/facilities — the super_admin's facility list. An optional `search`
  * string is sent as a `?search=` query param and filters facilities by name
@@ -54,6 +62,27 @@ export async function createFacility(input: FacilityInput): Promise<Facility> {
 
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? 'Failed to create facility.');
+  }
+
+  return data;
+}
+
+/**
+ * PUT /api/facilities/:id — edits a facility or flips its status (super_admin
+ * only). Only the provided fields are changed. Surfaces the server's
+ * validation/authorization error message via ApiError.
+ */
+export async function updateFacility(id: string, input: FacilityUpdate): Promise<Facility> {
+  const res = await apiFetch(`/api/facilities/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Facility & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to update facility.');
   }
 
   return data;

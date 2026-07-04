@@ -1,24 +1,32 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { getStoredUser } from '../lib/auth';
-import { createFacility, listFacilities, type Facility } from '../lib/facilities';
+import {
+  createFacility,
+  listFacilities,
+  updateFacility,
+  type Facility,
+} from '../lib/facilities';
 import LogoutButton from '../components/LogoutButton';
 
 /**
  * Super_admin landing page. Renders a searchable table of facilities (name,
- * address, phone, status) and an "Add Facility" form that creates one via
- * POST /api/facilities. Typing in the search box re-queries the server with a
- * `?search=` filter (name, case-insensitive); clearing it lists everything.
+ * address, phone, status) with per-row Edit and Deactivate/Activate actions,
+ * plus an "Add Facility" form. Creating posts to POST /api/facilities; editing
+ * and status changes go through PUT /api/facilities/:id. Typing in the search
+ * box re-queries the server with a `?search=` filter (name, case-insensitive).
  */
 export default function FacilitiesPage() {
   const user = getStoredUser();
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [rowError, setRowError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +48,26 @@ export default function FacilitiesPage() {
     setAddress('');
     setPhone('');
     setError('');
+    setEditingId(null);
+  }
+
+  function openCreateForm(): void {
+    resetForm();
+    setShowForm((open) => !open);
+  }
+
+  function openEditForm(facility: Facility): void {
+    setEditingId(facility._id);
+    setName(facility.name);
+    setAddress(facility.address);
+    setPhone(facility.phone ?? '');
+    setError('');
+    setRowError('');
+    setShowForm(true);
+  }
+
+  function replaceFacility(updated: Facility): void {
+    setFacilities((prev) => prev.map((f) => (f._id === updated._id ? updated : f)));
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -47,18 +75,38 @@ export default function FacilitiesPage() {
     setError('');
     setSubmitting(true);
     try {
-      const facility = await createFacility({
-        name,
-        address,
-        phone: phone.trim() ? phone : undefined,
-      });
-      setFacilities((prev) => [facility, ...prev]);
+      if (editingId) {
+        const updated = await updateFacility(editingId, {
+          name,
+          address,
+          phone: phone.trim(),
+        });
+        replaceFacility(updated);
+      } else {
+        const facility = await createFacility({
+          name,
+          address,
+          phone: phone.trim() ? phone : undefined,
+        });
+        setFacilities((prev) => [facility, ...prev]);
+      }
       resetForm();
       setShowForm(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create facility.');
+      setError(err instanceof Error ? err.message : 'Failed to save facility.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleToggleStatus(facility: Facility): Promise<void> {
+    setRowError('');
+    const nextStatus = facility.status === 'active' ? 'inactive' : 'active';
+    try {
+      const updated = await updateFacility(facility._id, { status: nextStatus });
+      replaceFacility(updated);
+    } catch (err) {
+      setRowError(err instanceof Error ? err.message : 'Failed to update status.');
     }
   }
 
@@ -75,13 +123,10 @@ export default function FacilitiesPage() {
       <div className="mt-6 flex items-center gap-4">
         <button
           type="button"
-          onClick={() => {
-            resetForm();
-            setShowForm((open) => !open);
-          }}
+          onClick={openCreateForm}
           className="rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700"
         >
-          {showForm ? 'Cancel' : 'Add Facility'}
+          {showForm && !editingId ? 'Cancel' : 'Add Facility'}
         </button>
         <input
           type="search"
@@ -98,6 +143,9 @@ export default function FacilitiesPage() {
           onSubmit={handleSubmit}
           className="mt-4 max-w-md space-y-4 rounded-lg bg-white p-6 shadow"
         >
+          <h2 className="text-lg font-semibold text-slate-800">
+            {editingId ? 'Edit Facility' : 'Add Facility'}
+          </h2>
           <div>
             <label htmlFor="name" className="block text-sm font-medium text-slate-700">
               Name
@@ -148,14 +196,34 @@ export default function FacilitiesPage() {
             </p>
           )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-60"
-          >
-            {submitting ? 'Saving…' : 'Create Facility'}
-          </button>
+          <div className="flex gap-3">
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex-1 rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+            >
+              {submitting ? 'Saving…' : editingId ? 'Save Changes' : 'Create Facility'}
+            </button>
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setShowForm(false);
+                }}
+                className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         </form>
+      )}
+
+      {rowError && (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {rowError}
+        </p>
       )}
 
       <div className="mt-6 overflow-hidden rounded-lg bg-white shadow">
@@ -171,6 +239,7 @@ export default function FacilitiesPage() {
                 <th className="px-4 py-3 font-medium">Address</th>
                 <th className="px-4 py-3 font-medium">Phone</th>
                 <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -180,6 +249,32 @@ export default function FacilitiesPage() {
                   <td className="px-4 py-3 text-slate-600">{facility.address}</td>
                   <td className="px-4 py-3 text-slate-600">{facility.phone ?? '—'}</td>
                   <td className="px-4 py-3 capitalize text-slate-600">{facility.status}</td>
+                  <td className="px-4 py-3">
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openEditForm(facility)}
+                        aria-label={`Edit ${facility.name}`}
+                        className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStatus(facility)}
+                        aria-label={`${
+                          facility.status === 'active' ? 'Deactivate' : 'Activate'
+                        } ${facility.name}`}
+                        className={
+                          facility.status === 'active'
+                            ? 'rounded-md border border-red-300 px-3 py-1 text-sm font-medium text-red-700 hover:bg-red-50'
+                            : 'rounded-md border border-green-300 px-3 py-1 text-sm font-medium text-green-700 hover:bg-green-50'
+                        }
+                      >
+                        {facility.status === 'active' ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

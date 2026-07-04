@@ -140,4 +140,74 @@ describe('FacilitiesPage', () => {
     });
     expect(screen.queryByText('Test')).not.toBeInTheDocument();
   });
+
+  it('edits a facility name and reflects it in the list on submit', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([
+      {
+        _id: 'f1',
+        name: 'Sunrise Care',
+        address: '123 Main St',
+        phone: '555-0100',
+        status: 'active',
+        createdAt: '2026-07-04T00:00:00.000Z',
+        updatedAt: '2026-07-04T00:00:00.000Z',
+      },
+    ]);
+    const updateSpy = vi.spyOn(facilities, 'updateFacility').mockResolvedValue({
+      _id: 'f1',
+      name: 'Sunrise Care Center',
+      address: '123 Main St',
+      phone: '555-0100',
+      status: 'active',
+      createdAt: '2026-07-04T00:00:00.000Z',
+      updatedAt: '2026-07-04T00:00:00.000Z',
+    });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Sunrise Care' }));
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Sunrise Care Center' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByText('Sunrise Care Center')).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('f1', {
+      name: 'Sunrise Care Center',
+      address: '123 Main St',
+      phone: '555-0100',
+    });
+  });
+
+  it('deactivates a facility and shows the inactive status', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([
+      {
+        _id: 'f1',
+        name: 'Sunrise Care',
+        address: '123 Main St',
+        status: 'active',
+        createdAt: '2026-07-04T00:00:00.000Z',
+        updatedAt: '2026-07-04T00:00:00.000Z',
+      },
+    ]);
+    const updateSpy = vi.spyOn(facilities, 'updateFacility').mockResolvedValue({
+      _id: 'f1',
+      name: 'Sunrise Care',
+      address: '123 Main St',
+      status: 'inactive',
+      createdAt: '2026-07-04T00:00:00.000Z',
+      updatedAt: '2026-07-04T00:00:00.000Z',
+    });
+
+    renderPage();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate Sunrise Care' }));
+
+    // The row's status cell updates and the button flips to Activate.
+    expect(await screen.findByText('inactive')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Activate Sunrise Care' }),
+    ).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('f1', { status: 'inactive' });
+  });
 });

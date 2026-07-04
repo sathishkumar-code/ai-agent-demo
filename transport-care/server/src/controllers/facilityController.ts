@@ -1,5 +1,6 @@
+import { isValidObjectId } from 'mongoose';
 import type { Request, Response } from 'express';
-import { Facility } from '../models/facility';
+import { Facility, FACILITY_STATUSES, type FacilityStatus } from '../models/facility';
 
 /** Escapes regex metacharacters so a raw search string can't crash or ReDoS the query. */
 function escapeRegExp(value: string): string {
@@ -62,4 +63,75 @@ export async function createFacility(req: Request, res: Response): Promise<Respo
   });
 
   return res.status(201).json(facility);
+}
+
+/** Narrows an unknown value to a valid FacilityStatus. */
+function isFacilityStatus(value: unknown): value is FacilityStatus {
+  return typeof value === 'string' && (FACILITY_STATUSES as readonly string[]).includes(value);
+}
+
+/**
+ * PUT /api/facilities/:id
+ *
+ * Updates a facility. Restricted to super_admin by the route's authorize guard.
+ * This is a partial update: only the fields present in the body are changed, so
+ * the client can rename a facility or flip its status independently.
+ *
+ * - `name`/`address`, when provided, must be non-blank strings.
+ * - `phone`, when provided, is trimmed (an empty string clears it).
+ * - `status`, when provided, must be one of the FacilityStatus values.
+ * - An invalid id or a facility that doesn't exist returns 404.
+ *
+ * Setting `status` to `inactive` deactivates the facility; its users are then
+ * blocked at login (see the facility check in authController.login).
+ */
+export async function updateFacility(req: Request, res: Response): Promise<Response> {
+  const { id } = req.params;
+
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Facility not found' });
+  }
+
+  const { name, address, phone, status } = req.body ?? {};
+  const update: Partial<{ name: string; address: string; phone: string; status: FacilityStatus }> =
+    {};
+
+  if (name !== undefined) {
+    if (typeof name !== 'string' || !name.trim()) {
+      return res.status(400).json({ error: 'Name must be a non-empty string' });
+    }
+    update.name = name.trim();
+  }
+
+  if (address !== undefined) {
+    if (typeof address !== 'string' || !address.trim()) {
+      return res.status(400).json({ error: 'Address must be a non-empty string' });
+    }
+    update.address = address.trim();
+  }
+
+  if (phone !== undefined) {
+    if (typeof phone !== 'string') {
+      return res.status(400).json({ error: 'Phone must be a string' });
+    }
+    update.phone = phone.trim();
+  }
+
+  if (status !== undefined) {
+    if (!isFacilityStatus(status)) {
+      return res.status(400).json({ error: "Status must be 'active' or 'inactive'" });
+    }
+    update.status = status;
+  }
+
+  const facility = await Facility.findByIdAndUpdate(id, update, {
+    new: true,
+    runValidators: true,
+  });
+
+  if (!facility) {
+    return res.status(404).json({ error: 'Facility not found' });
+  }
+
+  return res.status(200).json(facility);
 }

@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt';
 import mongoose from 'mongoose';
 import type { Request, Response } from 'express';
 import { User } from '../models/user';
+import { Facility } from '../models/facility';
 import { RevokedToken } from '../models/revokedToken';
 import {
   readTokenExpiry,
@@ -54,6 +55,15 @@ export async function login(req: Request, res: Response): Promise<Response> {
 
   if (user.status !== 'active') {
     return res.status(403).json({ error: 'Account is deactivated' });
+  }
+
+  // Facility-scoped users are blocked when their facility is deactivated
+  // (facility-003). super_admin has no facilityId, so this check is skipped.
+  if (user.facilityId) {
+    const facility = await Facility.findById(user.facilityId).select('status');
+    if (!facility || facility.status !== 'active') {
+      return res.status(403).json({ error: 'Facility is deactivated' });
+    }
   }
 
   const payload: TokenPayload = {
