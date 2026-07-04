@@ -215,4 +215,62 @@ describe('AdminResidentsPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Username is already taken');
     expect(screen.getByText('No residents added yet.')).toBeInTheDocument();
   });
+
+  it('edits a resident room number and reflects the update (resident-003 step 5)', async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([
+      makeResident({ _id: 'r1', name: 'Alice Resident', residentProfile: { roomNumber: '101' } }),
+    ]);
+    const updateSpy = vi.spyOn(residents, 'updateResident').mockResolvedValue(
+      makeResident({ _id: 'r1', name: 'Alice Resident', residentProfile: { roomNumber: '205' } }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText('101')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Room number for Alice Resident'), {
+      target: { value: '205' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('205')).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('r1', { residentProfile: { roomNumber: '205' } });
+  });
+
+  it("discharges a resident and shows status 'discharged' (resident-003 step 5)", async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([
+      makeResident({ _id: 'r1', name: 'Alice Resident', status: 'active' }),
+    ]);
+    const updateSpy = vi.spyOn(residents, 'updateResident').mockResolvedValue(
+      makeResident({ _id: 'r1', name: 'Alice Resident', status: 'inactive' }),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText('active')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discharge' }));
+
+    expect(await screen.findByText('discharged')).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith('r1', { status: 'inactive' });
+    // The action flips to Readmit once discharged.
+    expect(screen.getByRole('button', { name: 'Readmit' })).toBeInTheDocument();
+  });
+
+  it('surfaces a row-level error when an update is rejected', async () => {
+    vi.spyOn(residents, 'listResidents').mockResolvedValue([
+      makeResident({ _id: 'r1', name: 'Alice Resident', status: 'active' }),
+    ]);
+    vi.spyOn(residents, 'updateResident').mockRejectedValue(
+      new ApiError(404, 'Resident not found'),
+    );
+
+    renderPage();
+
+    expect(await screen.findByText('Alice Resident')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Discharge' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Resident not found');
+  });
 });

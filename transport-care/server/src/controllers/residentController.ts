@@ -6,6 +6,8 @@ import {
   USER_STATUSES,
   User,
   type AmbulatoryStatus,
+  type EmergencyContact,
+  type MedicalNeeds,
   type ResidentProfile,
   type UserDocument,
   type UserStatus,
@@ -32,6 +34,11 @@ function escapeRegExp(value: string): string {
 /** True when a value is a present, non-blank string. */
 function isNonBlankString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
+}
+
+/** True when a string is a well-formed Mongo ObjectId. */
+function isValidObjectId(value: string): boolean {
+  return Types.ObjectId.isValid(value);
 }
 
 /** Parses a date-like value, returning null if it is missing or not a real date. */
@@ -261,4 +268,189 @@ export async function createResident(req: Request, res: Response): Promise<Respo
   });
 
   return res.status(201).json(toResidentResponse(resident));
+}
+
+/**
+ * A partial patch of the editable residentProfile sub-fields. Every key is
+ * optional so an admin can update just one field (e.g. only the room number)
+ * without resupplying the whole profile.
+ */
+interface ResidentProfilePatch {
+  roomNumber?: string;
+  medicalNeeds?: Partial<MedicalNeeds>;
+  emergencyContact?: Partial<EmergencyContact>;
+}
+
+/**
+ * Validates a partial residentProfile edit. Returns `null` when no profile was
+ * supplied, the validated patch when the provided sub-fields are well-formed, or
+ * a human-readable error describing the first problem. Only the editable
+ * sub-fields (roomNumber, medicalNeeds, emergencyContact) are accepted — each is
+ * itself validated per-key so partial updates within them are allowed.
+ */
+function buildResidentProfilePatch(
+  raw: unknown,
+): { patch: ResidentProfilePatch } | { error: string } | null {
+  if (raw === undefined) {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null) {
+    return { error: 'residentProfile must be an object' };
+  }
+
+  const { roomNumber, medicalNeeds, emergencyContact } = raw as Record<string, unknown>;
+  const patch: ResidentProfilePatch = {};
+
+  if (roomNumber !== undefined) {
+    if (!isNonBlankString(roomNumber)) {
+      return { error: 'residentProfile.roomNumber must be a non-empty string' };
+    }
+    patch.roomNumber = roomNumber.trim();
+  }
+
+  if (medicalNeeds !== undefined) {
+    if (typeof medicalNeeds !== 'object' || medicalNeeds === null) {
+      return { error: 'residentProfile.medicalNeeds must be an object' };
+    }
+    const { wheelchair, oxygen, ambulatoryStatus } = medicalNeeds as Record<string, unknown>;
+    const needs: Partial<MedicalNeeds> = {};
+    if (wheelchair !== undefined) {
+      if (typeof wheelchair !== 'boolean') {
+        return { error: 'residentProfile.medicalNeeds.wheelchair must be a boolean' };
+      }
+      needs.wheelchair = wheelchair;
+    }
+    if (oxygen !== undefined) {
+      if (typeof oxygen !== 'boolean') {
+        return { error: 'residentProfile.medicalNeeds.oxygen must be a boolean' };
+      }
+      needs.oxygen = oxygen;
+    }
+    if (ambulatoryStatus !== undefined) {
+      if (!isAmbulatoryStatus(ambulatoryStatus)) {
+        return {
+          error:
+            'residentProfile.medicalNeeds.ambulatoryStatus must be ambulatory, non_ambulatory, or limited_mobility',
+        };
+      }
+      needs.ambulatoryStatus = ambulatoryStatus;
+    }
+    patch.medicalNeeds = needs;
+  }
+
+  if (emergencyContact !== undefined) {
+    if (typeof emergencyContact !== 'object' || emergencyContact === null) {
+      return { error: 'residentProfile.emergencyContact must be an object' };
+    }
+    const contact = emergencyContact as Record<string, unknown>;
+    const built: Partial<EmergencyContact> = {};
+    for (const key of ['name', 'phone', 'relationship'] as const) {
+      const value = contact[key];
+      if (value !== undefined) {
+        if (!isNonBlankString(value)) {
+          return { error: `residentProfile.emergencyContact.${key} must be a non-empty string` };
+        }
+        built[key] = value.trim();
+      }
+    }
+    patch.emergencyContact = built;
+  }
+
+  return { patch };
+}
+
+/**
+ * PUT /api/residents/:id
+ *
+ * Edits a resident and, via status:'inactive', discharges them (admin only,
+ * enforced by the route's authorize guard). The resident is looked up scoped to
+ * the acting admin's own facility — the facilityId comes from the authenticated
+ * token, never the request — and restricted to role `resident`, so an admin can
+ * only ever edit their own facility's residents; a resident in another facility
+ * (or any non-resident / non-existent id) returns 404, closing any cross-facility
+ * leak.
+ *
+ * Updatable fields:
+ * - `name` — a non-blank string.
+ * - `status` — 'active' | 'inactive'. Setting 'inactive' discharges the resident:
+ *   login is blocked (the login endpoint rejects a non-active account with 403
+ *   'Account is deactivated') while the resident record — and any transport
+ *   history — is preserved. This is a soft delete; nothing is removed.
+ * - `residentProfile` — a partial patch merged onto the existing profile
+ *   (roomNumber, medicalNeeds, emergencyContact); only the supplied sub-fields
+ *   change, the rest of the profile is preserved.
+ *
+ * Responds 200 with the standard resident projection so passwordHash never leaks.
+ */
+export async function updateResident(req: Request, res: Response): Promise<Response> {
+  // The acting admin's facility scopes the lookup. Facility-scoped admins always
+  // carry a facilityId; its absence means a mis-scoped caller (e.g. super_admin).
+  const facilityId = req.user?.facilityId;
+  if (!facilityId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Resident not found' });
+  }
+
+  const { name, status, residentProfile } = req.body ?? {};
+
+  let nameUpdate: string | undefined;
+  if (name !== undefined) {
+    if (!isNonBlankString(name)) {
+      return res.status(400).json({ error: 'Name must be a non-empty string' });
+    }
+    nameUpdate = name.trim();
+  }
+
+  let statusUpdate: UserStatus | undefined;
+  if (status !== undefined) {
+    if (!isUserStatus(status)) {
+      return res.status(400).json({ error: "Status must be 'active' or 'inactive'" });
+    }
+    statusUpdate = status;
+  }
+
+  const profilePatch = buildResidentProfilePatch(residentProfile);
+  if (profilePatch && 'error' in profilePatch) {
+    return res.status(400).json({ error: profilePatch.error });
+  }
+
+  // Facility-scoped, resident-only lookup: an admin can only edit their own
+  // facility's residents, and this endpoint never touches staff/super_admin.
+  const resident = await User.findOne({
+    _id: id,
+    facilityId: new Types.ObjectId(facilityId),
+    role: 'resident',
+  });
+  if (!resident) {
+    return res.status(404).json({ error: 'Resident not found' });
+  }
+
+  if (nameUpdate !== undefined) {
+    resident.name = nameUpdate;
+  }
+  if (statusUpdate !== undefined) {
+    resident.status = statusUpdate;
+  }
+  if (profilePatch && 'patch' in profilePatch && resident.residentProfile) {
+    const { patch } = profilePatch;
+    if (patch.roomNumber !== undefined) {
+      resident.residentProfile.roomNumber = patch.roomNumber;
+    }
+    if (patch.medicalNeeds) {
+      Object.assign(resident.residentProfile.medicalNeeds, patch.medicalNeeds);
+    }
+    if (patch.emergencyContact) {
+      Object.assign(resident.residentProfile.emergencyContact, patch.emergencyContact);
+    }
+    // Nested subdocument mutations aren't auto-tracked by Mongoose; flag it.
+    resident.markModified('residentProfile');
+  }
+
+  await resident.save();
+
+  return res.status(200).json(toResidentResponse(resident));
 }

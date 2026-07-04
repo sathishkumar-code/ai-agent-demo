@@ -3,6 +3,7 @@ import { getStoredUser } from '../lib/auth';
 import {
   createResident,
   listResidents,
+  updateResident,
   type AmbulatoryStatus,
   type Resident,
 } from '../lib/residents';
@@ -14,6 +15,14 @@ const AMBULATORY_LABELS: Record<AmbulatoryStatus, string> = {
   non_ambulatory: 'Non-ambulatory',
   limited_mobility: 'Limited mobility',
 };
+
+/**
+ * Status label shown in the roster. A discharged resident is stored as
+ * 'inactive' server-side but surfaced as 'discharged' to the admin.
+ */
+function statusLabel(status: Resident['status']): string {
+  return status === 'inactive' ? 'discharged' : 'active';
+}
 
 /** Renders an ISO admission date as a plain YYYY-MM-DD, or a dash if unset. */
 function formatAdmissionDate(value: string): string {
@@ -55,6 +64,55 @@ export default function AdminResidentsPage() {
 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Per-row edit state: the resident whose room number is being edited, and a
+  // row-level error surfaced when an edit/discharge fails.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editRoom, setEditRoom] = useState('');
+  const [rowError, setRowError] = useState('');
+
+  function startEdit(resident: Resident): void {
+    setEditingId(resident._id);
+    setEditRoom(resident.residentProfile.roomNumber);
+    setRowError('');
+  }
+
+  function cancelEdit(): void {
+    setEditingId(null);
+    setEditRoom('');
+    setRowError('');
+  }
+
+  /** Replaces a resident in the roster with its updated server copy. */
+  function applyUpdate(updated: Resident): void {
+    setResidents((prev) => prev.map((r) => (r._id === updated._id ? updated : r)));
+  }
+
+  async function handleSaveRoom(resident: Resident): Promise<void> {
+    setRowError('');
+    try {
+      const updated = await updateResident(resident._id, {
+        residentProfile: { roomNumber: editRoom },
+      });
+      applyUpdate(updated);
+      cancelEdit();
+    } catch (err) {
+      setRowError(err instanceof Error ? err.message : 'Failed to update resident.');
+    }
+  }
+
+  async function handleStatusChange(
+    resident: Resident,
+    status: 'active' | 'inactive',
+  ): Promise<void> {
+    setRowError('');
+    try {
+      const updated = await updateResident(resident._id, { status });
+      applyUpdate(updated);
+    } catch (err) {
+      setRowError(err instanceof Error ? err.message : 'Failed to update resident.');
+    }
+  }
 
   // Load (and re-query) the facility roster whenever the filters change.
   useEffect(() => {
@@ -390,26 +448,94 @@ export default function AdminResidentsPage() {
                 <th className="px-4 py-3 font-medium">Admission Date</th>
                 <th className="px-4 py-3 font-medium">Mobility</th>
                 <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {residents.map((resident) => (
-                <tr key={resident._id} className="border-b border-slate-100 last:border-0">
-                  <td className="px-4 py-3 font-medium text-slate-800">{resident.name}</td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {resident.residentProfile.roomNumber}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {formatAdmissionDate(resident.residentProfile.admissionDate)}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">
-                    {AMBULATORY_LABELS[resident.residentProfile.medicalNeeds.ambulatoryStatus]}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{resident.status}</td>
-                </tr>
-              ))}
+              {residents.map((resident) => {
+                const editing = editingId === resident._id;
+                return (
+                  <tr key={resident._id} className="border-b border-slate-100 last:border-0">
+                    <td className="px-4 py-3 font-medium text-slate-800">{resident.name}</td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {editing ? (
+                        <input
+                          type="text"
+                          aria-label={`Room number for ${resident.name}`}
+                          value={editRoom}
+                          onChange={(e) => setEditRoom(e.target.value)}
+                          className="w-24 rounded-md border border-slate-300 px-2 py-1 text-slate-900 focus:border-slate-500 focus:outline-none"
+                        />
+                      ) : (
+                        resident.residentProfile.roomNumber
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {formatAdmissionDate(resident.residentProfile.admissionDate)}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">
+                      {AMBULATORY_LABELS[resident.residentProfile.medicalNeeds.ambulatoryStatus]}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{statusLabel(resident.status)}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-2">
+                        {editing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveRoom(resident)}
+                              className="rounded-md bg-slate-800 px-3 py-1 text-sm font-medium text-white hover:bg-slate-700"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={cancelEdit}
+                              className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => startEdit(resident)}
+                              className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                            >
+                              Edit
+                            </button>
+                            {resident.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(resident, 'inactive')}
+                                className="rounded-md border border-red-300 px-3 py-1 text-sm font-medium text-red-700 hover:bg-red-50"
+                              >
+                                Discharge
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleStatusChange(resident, 'active')}
+                                className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                              >
+                                Readmit
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+        )}
+        {rowError && (
+          <p role="alert" className="border-t border-slate-100 p-4 text-sm text-red-600">
+            {rowError}
+          </p>
         )}
       </div>
     </div>
