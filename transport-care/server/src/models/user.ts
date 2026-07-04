@@ -28,6 +28,39 @@ export interface DriverProfile {
   isAvailable: boolean;
 }
 
+/**
+ * A resident's mobility/medical needs, used later to match residents to suitable
+ * transports. `ambulatoryStatus` describes how independently the resident moves.
+ */
+export const AMBULATORY_STATUSES = ['ambulatory', 'non_ambulatory', 'limited_mobility'] as const;
+
+export type AmbulatoryStatus = (typeof AMBULATORY_STATUSES)[number];
+
+export interface MedicalNeeds {
+  wheelchair: boolean;
+  oxygen: boolean;
+  ambulatoryStatus: AmbulatoryStatus;
+}
+
+/** Who to reach for a resident in an emergency. */
+export interface EmergencyContact {
+  name: string;
+  phone: string;
+  relationship: string;
+}
+
+/**
+ * Resident-only profile. Present only on `resident` accounts; captures the
+ * medical/lodging details an admin records when adding a resident.
+ */
+export interface ResidentProfile {
+  dob: Date;
+  roomNumber: string;
+  admissionDate: Date;
+  medicalNeeds: MedicalNeeds;
+  emergencyContact: EmergencyContact;
+}
+
 export interface UserAttributes {
   username: string;
   passwordHash: string;
@@ -40,6 +73,8 @@ export interface UserAttributes {
   status: UserStatus;
   /** Availability profile — set only for `driver` accounts. */
   driverProfile?: DriverProfile;
+  /** Medical/lodging profile — set only for `resident` accounts. */
+  residentProfile?: ResidentProfile;
 }
 
 export interface UserDocument extends UserAttributes, Document {
@@ -58,6 +93,41 @@ const driverProfileSchema = new Schema<DriverProfile>(
   { _id: false },
 );
 
+/** Embedded medical-needs value object; only attached to resident accounts. */
+const medicalNeedsSchema = new Schema<MedicalNeeds>(
+  {
+    wheelchair: { type: Boolean, required: true },
+    oxygen: { type: Boolean, required: true },
+    ambulatoryStatus: { type: String, enum: AMBULATORY_STATUSES, required: true },
+  },
+  { _id: false },
+);
+
+/** Embedded emergency-contact value object; only attached to resident accounts. */
+const emergencyContactSchema = new Schema<EmergencyContact>(
+  {
+    name: { type: String, required: true, trim: true },
+    phone: { type: String, required: true, trim: true },
+    relationship: { type: String, required: true, trim: true },
+  },
+  { _id: false },
+);
+
+/**
+ * Embedded resident profile. `_id: false` keeps it a plain value object. Only
+ * attached to resident accounts; absent for every other role.
+ */
+const residentProfileSchema = new Schema<ResidentProfile>(
+  {
+    dob: { type: Date, required: true },
+    roomNumber: { type: String, required: true, trim: true },
+    admissionDate: { type: Date, required: true },
+    medicalNeeds: { type: medicalNeedsSchema, required: true },
+    emergencyContact: { type: emergencyContactSchema, required: true },
+  },
+  { _id: false },
+);
+
 const userSchema = new Schema<UserDocument>(
   {
     username: { type: String, required: true, unique: true, trim: true },
@@ -71,6 +141,8 @@ const userSchema = new Schema<UserDocument>(
     status: { type: String, enum: USER_STATUSES, default: 'active' },
     // Set only for driver accounts; absent for every other role.
     driverProfile: { type: driverProfileSchema, required: false },
+    // Set only for resident accounts; absent for every other role.
+    residentProfile: { type: residentProfileSchema, required: false },
   },
   { timestamps: true },
 );
