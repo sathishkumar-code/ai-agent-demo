@@ -363,20 +363,9 @@ describe('POST /api/transports (integration)', () => {
     expect(await Transport.countDocuments({})).toBe(0);
   });
 
-  it('returns 403 for a resident (only admin/case_manager may create here)', async (context) => {
-    if (!mongod) return context.skip();
-
-    const residentToken = signAccessToken({ userId: residentId, role: 'resident', facilityId });
-
-    const res = await request(app)
-      .post('/api/transports')
-      .set('Authorization', `Bearer ${residentToken}`)
-      .send(validBody());
-
-    expect(res.status).toBe(403);
-    expect(res.body).toEqual({ error: 'Access denied' });
-    expect(await Transport.countDocuments({})).toBe(0);
-  });
+  // A resident may create a request for themselves; it enters as
+  // 'pending_approval' (transport-002). That role's full behaviour is covered by
+  // transportResident.integration.test.ts. Here we only assert the staff path.
 
   it('returns 401 without an Authorization header', async (context) => {
     if (!mongod) return context.skip();

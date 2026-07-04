@@ -63,7 +63,7 @@ export default function App() {
         <Route
           path="/transports"
           element={
-            <ProtectedRoute roles={['admin', 'case_manager']}>
+            <ProtectedRoute roles={['admin', 'case_manager', 'resident']}>
               <TransportsPage />
             </ProtectedRoute>
           }

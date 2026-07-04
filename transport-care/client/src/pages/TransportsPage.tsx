@@ -19,18 +19,24 @@ function statusLabel(status: Transport['status']): string {
 }
 
 /**
- * Staff-only Transports page (admin, case_manager). Renders a "New Request" form
- * that selects a resident (pre-filling medical needs from their profile), a
- * transport type, an optional available driver (or an outside agency), and trip
- * details, then posts to POST /api/transports. A staff-created request is
- * auto-approved server-side, so the newly created transport appears in the
- * session list as "Scheduled".
+ * Transports page for staff (admin, case_manager) and residents.
+ *
+ * Staff open a "New Request" form that selects a resident (pre-filling medical
+ * needs from their profile), a transport type, an optional available driver (or an
+ * outside agency), and trip details; a staff-created request is auto-approved and
+ * appears as "Scheduled".
+ *
+ * A resident books only for themselves (transport-002): the resident field is
+ * their own name, read-only, and there is no driver / outside-agency choice — the
+ * server forces residentId to the logged-in user, strips those fields, and enters
+ * the request as "Pending Approval" for a staff member to approve later.
  *
  * The persistent, role-scoped transport list is a later feature (transport-003);
  * here the list is seeded from the requests created in this session.
  */
 export default function TransportsPage() {
   const user = getStoredUser();
+  const isResident = user?.role === 'resident';
 
   const [transports, setTransports] = useState<Transport[]>([]);
   const [residents, setResidents] = useState<Resident[]>([]);
@@ -61,22 +67,26 @@ export default function TransportsPage() {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Load the option lists once for the form's dropdowns.
+  // Load the option lists for the form's dropdowns. A resident only needs the
+  // transport types — they book for themselves and cannot pick a driver, and the
+  // resident/driver rosters are staff-only endpoints (403 for a resident).
   useEffect(() => {
     let cancelled = false;
-    listResidents({ status: 'active' })
-      .then((list) => !cancelled && setResidents(list))
-      .catch(() => !cancelled && setResidents([]));
     listTransportTypes()
       .then((list) => !cancelled && setTransportTypes(list))
       .catch(() => !cancelled && setTransportTypes([]));
-    listAvailableDrivers()
-      .then((list) => !cancelled && setDrivers(list))
-      .catch(() => !cancelled && setDrivers([]));
+    if (!isResident) {
+      listResidents({ status: 'active' })
+        .then((list) => !cancelled && setResidents(list))
+        .catch(() => !cancelled && setResidents([]));
+      listAvailableDrivers()
+        .then((list) => !cancelled && setDrivers(list))
+        .catch(() => !cancelled && setDrivers([]));
+    }
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isResident]);
 
   const residentsById = useMemo(
     () => new Map(residents.map((r) => [r._id, r])),
@@ -119,8 +129,11 @@ export default function TransportsPage() {
     setError('');
     setSubmitting(true);
     try {
+      // A resident books for themselves: send their own id (the server forces it
+      // regardless), omit the driver/agency choice, and let the server default the
+      // medical needs from their profile. Staff supply the full request.
       const created = await createTransport({
-        residentId,
+        residentId: isResident ? user?.id ?? '' : residentId,
         transportTypeId,
         date,
         time,
@@ -128,9 +141,12 @@ export default function TransportsPage() {
         dropoffLocation,
         returnNeeded,
         returnTime: returnNeeded && returnTime ? returnTime : undefined,
-        outsideAgency,
-        assignedDriverId: outsideAgency || !assignedDriverId ? undefined : assignedDriverId,
-        medicalNeeds: { wheelchair, oxygen, ambulatoryStatus, specialInstructions },
+        outsideAgency: isResident ? undefined : outsideAgency,
+        assignedDriverId:
+          isResident || outsideAgency || !assignedDriverId ? undefined : assignedDriverId,
+        medicalNeeds: isResident
+          ? undefined
+          : { wheelchair, oxygen, ambulatoryStatus, specialInstructions },
         notes: notes || undefined,
       });
       setTransports((prev) => [created, ...prev]);
@@ -146,12 +162,17 @@ export default function TransportsPage() {
   const fieldClass =
     'mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none';
 
-  const residentName = (id: string): string => residentsById.get(id)?.name ?? id;
+  // A resident's list only ever holds their own trips, and they have no resident
+  // roster to map ids against — fall back to their own name.
+  const residentName = (id: string): string =>
+    residentsById.get(id)?.name ?? (isResident ? user?.name ?? id : id);
 
   return (
     <div className="min-h-screen bg-slate-50 p-8">
       <div className="flex items-start justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">Transports</h1>
+        <h1 className="text-2xl font-bold text-slate-800">
+          {isResident ? 'My Transports' : 'Transports'}
+        </h1>
         <LogoutButton />
       </div>
       <p className="mt-2 text-slate-500">
@@ -182,21 +203,35 @@ export default function TransportsPage() {
             <label htmlFor="residentId" className="block text-sm font-medium text-slate-700">
               Resident
             </label>
-            <select
-              id="residentId"
-              name="residentId"
-              value={residentId}
-              onChange={(e) => handleResidentChange(e.target.value)}
-              className={fieldClass}
-              required
-            >
-              <option value="">Select a resident…</option>
-              {residents.map((r) => (
-                <option key={r._id} value={r._id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+            {isResident ? (
+              // A resident books for themselves — the field is their own name,
+              // read-only (the server ignores any client-supplied residentId).
+              <input
+                id="residentId"
+                name="residentId"
+                type="text"
+                aria-label="Resident"
+                value={user?.name ?? ''}
+                readOnly
+                className={`${fieldClass} bg-slate-100`}
+              />
+            ) : (
+              <select
+                id="residentId"
+                name="residentId"
+                value={residentId}
+                onChange={(e) => handleResidentChange(e.target.value)}
+                className={fieldClass}
+                required
+              >
+                <option value="">Select a resident…</option>
+                {residents.map((r) => (
+                  <option key={r._id} value={r._id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div>
@@ -307,38 +342,48 @@ export default function TransportsPage() {
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input
-              type="checkbox"
-              aria-label="Outside agency"
-              checked={outsideAgency}
-              onChange={(e) => setOutsideAgency(e.target.checked)}
-            />
-            Handled by outside agency
-          </label>
-
-          {!outsideAgency && (
-            <div>
-              <label htmlFor="assignedDriverId" className="block text-sm font-medium text-slate-700">
-                Driver
+          {/* A resident cannot choose an outside agency or a driver — a staff
+              approver assigns transport when the request is approved. */}
+          {!isResident && (
+            <>
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  aria-label="Outside agency"
+                  checked={outsideAgency}
+                  onChange={(e) => setOutsideAgency(e.target.checked)}
+                />
+                Handled by outside agency
               </label>
-              <select
-                id="assignedDriverId"
-                name="assignedDriverId"
-                value={assignedDriverId}
-                onChange={(e) => setAssignedDriverId(e.target.value)}
-                className={fieldClass}
-              >
-                <option value="">Unassigned</option>
-                {drivers.map((d) => (
-                  <option key={d._id} value={d._id}>
-                    {d.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+
+              {!outsideAgency && (
+                <div>
+                  <label
+                    htmlFor="assignedDriverId"
+                    className="block text-sm font-medium text-slate-700"
+                  >
+                    Driver
+                  </label>
+                  <select
+                    id="assignedDriverId"
+                    name="assignedDriverId"
+                    value={assignedDriverId}
+                    onChange={(e) => setAssignedDriverId(e.target.value)}
+                    className={fieldClass}
+                  >
+                    <option value="">Unassigned</option>
+                    {drivers.map((d) => (
+                      <option key={d._id} value={d._id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
           )}
 
+          {!isResident && (
           <fieldset className="space-y-3 rounded-md border border-slate-200 p-4">
             <legend className="px-1 text-sm font-semibold text-slate-700">Medical Needs</legend>
 
@@ -403,6 +448,7 @@ export default function TransportsPage() {
               />
             </div>
           </fieldset>
+          )}
 
           <div>
             <label htmlFor="notes" className="block text-sm font-medium text-slate-700">

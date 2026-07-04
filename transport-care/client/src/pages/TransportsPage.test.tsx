@@ -236,3 +236,112 @@ describe('TransportsPage', () => {
     expect(screen.getByText('No transport requests yet.')).toBeInTheDocument();
   });
 });
+
+/**
+ * Covers transport-002 step 4: a resident opens New Request and sees their own
+ * name pre-filled and read-only, with no driver / outside-agency choice. On
+ * submit the request appears as "Pending Approval". The client never sends a
+ * driver and does not call the staff-only resident/driver roster endpoints.
+ */
+describe('TransportsPage (resident)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Bank Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('shows the resident name read-only with no driver field and creates a pending request', async () => {
+    const listResidentsSpy = vi.spyOn(residentsApi, 'listResidents');
+    const listDriversSpy = vi.spyOn(staffApi, 'listAvailableDrivers');
+    const createSpy = vi.spyOn(transportsApi, 'createTransport').mockResolvedValue(
+      makeCreatedTransport({
+        _id: 't2',
+        residentId: 'res1',
+        status: 'pending_approval',
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+        dropoffLocation: 'First National Bank',
+      }),
+    );
+
+    renderPage();
+
+    // The page is titled "My Transports" for a resident.
+    expect(screen.getByRole('heading', { name: 'My Transports' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Request' }));
+
+    // The resident field is their own name, read-only — not a dropdown to select
+    // another resident.
+    const residentField = screen.getByLabelText('Resident');
+    expect(residentField).toHaveValue('Alice Resident');
+    expect(residentField).toHaveProperty('readOnly', true);
+
+    // No driver or outside-agency choice, and no medical-needs fieldset.
+    expect(screen.queryByLabelText('Driver')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Outside agency')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Wheelchair')).not.toBeInTheDocument();
+
+    // The transport type is still available.
+    await screen.findByRole('option', { name: 'Bank Visit' });
+    fireEvent.change(screen.getByLabelText('Transport Type'), { target: { value: 'tt1' } });
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-07-12' } });
+    fireEvent.change(screen.getByLabelText('Time'), { target: { value: '14:00' } });
+    fireEvent.change(screen.getByLabelText('Pickup Location'), {
+      target: { value: 'Sunrise Care' },
+    });
+    fireEvent.change(screen.getByLabelText('Dropoff Location'), {
+      target: { value: 'First National Bank' },
+    });
+    fireEvent.click(screen.getByLabelText('Return needed'));
+    fireEvent.change(screen.getByLabelText('Return Time'), { target: { value: '15:30' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'Monthly banking' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Request' }));
+
+    // The new request appears in the list as "Pending Approval".
+    expect(await screen.findByText('Pending Approval')).toBeInTheDocument();
+    expect(screen.getByText('Alice Resident')).toBeInTheDocument();
+
+    // The client sends the resident's own id, no driver, no outside agency, and no
+    // medical needs (the server defaults them from the resident's profile).
+    expect(createSpy).toHaveBeenCalledWith({
+      residentId: 'res1',
+      transportTypeId: 'tt1',
+      date: '2026-07-12',
+      time: '14:00',
+      pickupLocation: 'Sunrise Care',
+      dropoffLocation: 'First National Bank',
+      returnNeeded: true,
+      returnTime: '15:30',
+      outsideAgency: undefined,
+      assignedDriverId: undefined,
+      medicalNeeds: undefined,
+      notes: 'Monthly banking',
+    });
+
+    // The staff-only roster endpoints are never called for a resident.
+    expect(listResidentsSpy).not.toHaveBeenCalled();
+    expect(listDriversSpy).not.toHaveBeenCalled();
+  });
+});

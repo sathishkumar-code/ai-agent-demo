@@ -19,7 +19,9 @@ export default function DashboardPage() {
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
       </p>
 
-      {(user?.role === 'admin' || user?.role === 'case_manager') && (
+      {(user?.role === 'admin' ||
+        user?.role === 'case_manager' ||
+        user?.role === 'resident') && (
         <nav className="mt-6 flex gap-3">
           {user?.role === 'admin' && (
             <Link
@@ -33,7 +35,7 @@ export default function DashboardPage() {
             to="/transports"
             className="rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700"
           >
-            Transports
+            {user?.role === 'resident' ? 'My Transports' : 'Transports'}
           </Link>
         </nav>
       )}

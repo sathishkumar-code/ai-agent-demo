@@ -10,6 +10,7 @@ import {
   Transport,
   type TransportDocument,
   type TransportMedicalNeeds,
+  type TransportStatus,
 } from '../models/transport';
 
 /** Narrows an unknown value to a valid ambulatory status. */
@@ -105,38 +106,48 @@ function buildMedicalNeeds(raw: unknown): { needs: TransportMedicalNeeds } | { e
 /**
  * POST /api/transports
  *
- * Creates a transport request (admin or case_manager only, enforced by the route's
- * authorize guard). Because a staff member is creating it, the request is
- * auto-approved: `approvedBy` is set to the creator and the status is `scheduled`
- * when a driver (or outside agency) is assigned, otherwise `approved` — the
- * staff-created auto-approve rule from DECISIONS.md (resident-created requests,
- * which start `pending_approval`, are transport-002).
+ * Creates a transport request. The route's authorize guard admits `admin`,
+ * `case_manager`, and `resident`; the caller's role selects the workflow:
  *
- * The transport is scoped to the acting staff member's own facility — the
- * facilityId is taken from the authenticated token, never the request body — and
- * every referenced entity (resident, transport type, driver) is looked up within
- * that facility, so there is no cross-facility leak.
+ * - Staff (`admin`/`case_manager`) requests are auto-approved (transport-001):
+ *   `approvedBy` is set to the creator and the status is `scheduled` when a
+ *   driver or outside agency is assigned, otherwise `approved`. Staff pick the
+ *   resident, and may assign a driver or an outside agency.
+ * - Resident requests (transport-002) enter as `pending_approval` and carry no
+ *   `approvedBy` (a staff member approves later). A resident always books for
+ *   themselves: the `residentId` is forced to the logged-in user's id (a body
+ *   value is ignored and cannot be overridden), and `assignedDriverId` /
+ *   `outsideAgency` are stripped — a resident cannot self-assign transport.
  *
- * - `residentId`, `transportTypeId`, `date`, `time`, `pickupLocation`,
- *   `dropoffLocation`, `returnNeeded` are required; a missing/invalid value → 400.
+ * The transport is scoped to the acting user's own facility — the facilityId is
+ * taken from the authenticated token, never the request body — and every
+ * referenced entity (resident, transport type, driver) is looked up within that
+ * facility, so there is no cross-facility leak.
+ *
+ * - `residentId` (staff only), `transportTypeId`, `date`, `time`,
+ *   `pickupLocation`, `dropoffLocation`, `returnNeeded` are required; a
+ *   missing/invalid value → 400.
  * - `date`+`time` must resolve to a moment in the future (DECISIONS.md) → 400.
  * - The resident must exist in the facility (role `resident`) → 404 otherwise.
  * - The transport type must exist and be active in the facility → 404 otherwise.
- * - `assignedDriverId` is optional; when given, the driver must be an active,
- *   available in-house driver in the facility (hard constraint) → 400 otherwise.
+ * - `assignedDriverId` is optional (staff only); when given, the driver must be
+ *   an active, available in-house driver in the facility (hard constraint) → 400.
  * - `medicalNeeds` is optional; when omitted it defaults from the resident's
  *   profile (with empty specialInstructions). When supplied it is fully validated.
  * - Returns 201 with the created transport.
  */
 export async function createTransport(req: Request, res: Response): Promise<Response> {
-  // The acting staff member's facility scopes the transport. Facility-scoped
-  // staff always carry a facilityId; its absence means a mis-scoped caller
-  // (e.g. the global super_admin, who cannot access facility-internal data).
+  // The acting user's facility scopes the transport. Facility-scoped users always
+  // carry a facilityId; its absence means a mis-scoped caller (e.g. the global
+  // super_admin, who cannot access facility-internal data).
   const facilityId = req.user?.facilityId;
   const creatorId = req.user?.userId;
   if (!facilityId || !creatorId) {
     return res.status(403).json({ error: 'Access denied' });
   }
+  // A resident books only for themselves and cannot assign a driver/agency; staff
+  // pick the resident and may schedule a driver. The role drives every difference.
+  const isResident = req.user?.role === 'resident';
 
   const {
     residentId,
@@ -153,7 +164,10 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
     notes,
   } = req.body ?? {};
 
-  if (!isValidObjectId(residentId)) {
+  // A resident's transport is always for themselves — the body residentId is
+  // ignored so it cannot be overridden. Staff supply the resident explicitly.
+  const effectiveResidentId = isResident ? creatorId : residentId;
+  if (!isValidObjectId(effectiveResidentId)) {
     return res.status(400).json({ error: 'residentId is required' });
   }
   if (!isValidObjectId(transportTypeId)) {
@@ -184,8 +198,9 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
     returnTimeValue = isTimeString(returnTime) ? returnTime.trim() : undefined;
   }
 
+  // Residents cannot flag an outside agency — the field is stripped for them.
   let outsideAgencyValue = false;
-  if (outsideAgency !== undefined) {
+  if (!isResident && outsideAgency !== undefined) {
     if (typeof outsideAgency !== 'boolean') {
       return res.status(400).json({ error: 'outsideAgency must be a boolean' });
     }
@@ -207,9 +222,10 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
 
   const facilityObjectId = new Types.ObjectId(facilityId);
 
-  // Resident must belong to this facility (no cross-facility leak).
+  // Resident must belong to this facility (no cross-facility leak). For a resident
+  // caller this resolves to their own account; for staff, the chosen resident.
   const resident = await User.findOne({
-    _id: residentId,
+    _id: effectiveResidentId,
     facilityId: facilityObjectId,
     role: 'resident',
   });
@@ -229,9 +245,15 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
   }
 
   // Optional driver: must be an active, available in-house driver of this facility
-  // (hard constraint: only available drivers are assignable).
+  // (hard constraint: only available drivers are assignable). Residents cannot
+  // assign a driver — the field is stripped for them (a staff approver assigns one).
   let assignedDriverObjectId: Types.ObjectId | undefined;
-  if (assignedDriverId !== undefined && assignedDriverId !== null && assignedDriverId !== '') {
+  if (
+    !isResident &&
+    assignedDriverId !== undefined &&
+    assignedDriverId !== null &&
+    assignedDriverId !== ''
+  ) {
     if (!isValidObjectId(assignedDriverId)) {
       return res.status(400).json({ error: 'assignedDriverId is invalid' });
     }
@@ -269,11 +291,23 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
     needs = built.needs;
   }
 
-  // Staff-created requests are auto-approved (DECISIONS.md): approvedBy is the
-  // creator; status is `scheduled` when a driver or outside agency handles the
-  // trip, otherwise `approved` (awaiting driver assignment).
+  // Workflow by role (DECISIONS.md):
+  // - Resident-created requests enter as `pending_approval` with no approver — a
+  //   staff member approves them later (transport-005).
+  // - Staff-created requests are auto-approved: approvedBy is the creator; status
+  //   is `scheduled` when a driver or outside agency handles the trip, otherwise
+  //   `approved` (awaiting driver assignment).
   const creatorObjectId = new Types.ObjectId(creatorId);
-  const isScheduled = Boolean(assignedDriverObjectId) || outsideAgencyValue;
+  let status: TransportStatus;
+  let approvedBy: Types.ObjectId | undefined;
+  if (isResident) {
+    status = 'pending_approval';
+    approvedBy = undefined;
+  } else {
+    const isScheduled = Boolean(assignedDriverObjectId) || outsideAgencyValue;
+    status = isScheduled ? 'scheduled' : 'approved';
+    approvedBy = creatorObjectId;
+  }
 
   const transport = await Transport.create({
     facilityId: facilityObjectId,
@@ -289,9 +323,9 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
     outsideAgency: outsideAgencyValue,
     medicalNeeds: needs,
     notes: typeof notes === 'string' ? notes.trim() : undefined,
-    status: isScheduled ? 'scheduled' : 'approved',
+    status,
     createdBy: creatorObjectId,
-    approvedBy: creatorObjectId,
+    approvedBy,
   });
 
   return res.status(201).json(toTransportResponse(transport));
