@@ -1,0 +1,98 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import FacilitiesPage from './FacilitiesPage';
+import { AuthProvider } from '../context/AuthContext';
+import { ApiError } from '../lib/api';
+import * as facilities from '../lib/facilities';
+
+/**
+ * Covers facility-001 verification step 4 at the component level: a super_admin
+ * opens the Add Facility form, fills it, submits, and the new facility appears
+ * in the list. Also confirms a server error (e.g. 403) is surfaced.
+ */
+describe('FacilitiesPage', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 's1', name: 'Super Admin', role: 'super_admin', facilityId: null }),
+    );
+    vi.restoreAllMocks();
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <FacilitiesPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  function fillAndSubmit(name: string, address: string, phone: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'Add Facility' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } });
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: address } });
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: phone } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Facility' }));
+  }
+
+  it('adds the newly created facility to the list on submit', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([]);
+    vi.spyOn(facilities, 'createFacility').mockResolvedValue({
+      _id: 'f1',
+      name: 'Sunrise Care',
+      address: '123 Main St',
+      phone: '555-0100',
+      status: 'active',
+      createdAt: '2026-07-04T00:00:00.000Z',
+      updatedAt: '2026-07-04T00:00:00.000Z',
+    });
+
+    renderPage();
+    fillAndSubmit('Sunrise Care', '123 Main St', '555-0100');
+
+    expect(await screen.findByText('Sunrise Care')).toBeInTheDocument();
+    expect(screen.getByText('123 Main St')).toBeInTheDocument();
+    expect(facilities.createFacility).toHaveBeenCalledWith({
+      name: 'Sunrise Care',
+      address: '123 Main St',
+      phone: '555-0100',
+    });
+  });
+
+  it('renders existing facilities loaded on mount', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([
+      {
+        _id: 'f0',
+        name: 'Evergreen Lodge',
+        address: '9 Oak Ave',
+        status: 'active',
+        createdAt: '2026-07-04T00:00:00.000Z',
+        updatedAt: '2026-07-04T00:00:00.000Z',
+      },
+    ]);
+
+    renderPage();
+
+    expect(await screen.findByText('Evergreen Lodge')).toBeInTheDocument();
+  });
+
+  it('shows the server error message when creation is rejected', async () => {
+    vi.spyOn(facilities, 'listFacilities').mockResolvedValue([]);
+    vi.spyOn(facilities, 'createFacility').mockRejectedValue(
+      new ApiError(403, 'Access denied'),
+    );
+
+    renderPage();
+    fillAndSubmit('Test', '1 Test Rd', '');
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Access denied');
+    });
+    expect(screen.queryByText('Test')).not.toBeInTheDocument();
+  });
+});
