@@ -1150,3 +1150,69 @@ export async function updateTransport(req: Request, res: Response): Promise<Resp
 
   return res.status(200).json(toTransportResponse(transport));
 }
+
+/**
+ * PUT /api/transports/:id/status
+ *
+ * The assigned driver advances a trip through its lifecycle (driver-002). The
+ * route's authorize guard admits only `driver` — staff, residents, and the
+ * global super_admin are refused (403 in middleware). The lookup is
+ * facility-scoped from the authenticated token (never the request), so a request
+ * in another facility is invisible → 404; the global super_admin has no
+ * facilityId and cannot touch facility-internal data → 403.
+ *
+ * - `status` must be `in_progress` or `completed`; any other value — including
+ *   `cancelled` (drivers cannot cancel) — is an invalid transition → 400
+ *   { error: 'Invalid status transition' }.
+ * - Only the driver assigned to the trip may update it; another driver → 403
+ *   { error: 'Not assigned to this transport' }.
+ * - The only allowed moves are `scheduled → in_progress` and `in_progress →
+ *   completed`; any other move (e.g. from `completed`) → 400
+ *   { error: 'Invalid status transition' }.
+ * - On success the status is updated; returns 200 with the updated transport.
+ */
+export async function updateTransportStatus(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // A driver may only move a trip to in_progress or completed; any other target
+  // (including cancelled — drivers cannot cancel) is an invalid transition.
+  const { status } = req.body ?? {};
+  if (status !== 'in_progress' && status !== 'completed') {
+    return res.status(400).json({ error: 'Invalid status transition' });
+  }
+
+  const facilityObjectId = new Types.ObjectId(facilityId);
+
+  // Facility scope — a request in another facility is invisible (no cross-facility leak).
+  const transport = await Transport.findOne({ _id: id, facilityId: facilityObjectId });
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Only the assigned driver may advance the trip — another driver is refused.
+  if (transport.assignedDriverId?.toString() !== userId) {
+    return res.status(403).json({ error: 'Not assigned to this transport' });
+  }
+
+  // Allowed lifecycle: scheduled → in_progress → completed. To set in_progress the
+  // trip must currently be scheduled; to set completed it must be in_progress. Any
+  // other move (e.g. re-starting a completed trip) is rejected.
+  const requiredCurrent: TransportStatus = status === 'in_progress' ? 'scheduled' : 'in_progress';
+  if (transport.status !== requiredCurrent) {
+    return res.status(400).json({ error: 'Invalid status transition' });
+  }
+
+  transport.status = status;
+  await transport.save();
+
+  return res.status(200).json(toTransportResponse(transport));
+}

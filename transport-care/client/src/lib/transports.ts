@@ -293,6 +293,32 @@ export async function updateTransport(
 }
 
 /**
+ * PUT /api/transports/:id/status — the assigned driver advances a trip along
+ * scheduled → in_progress → completed (driver-002; driver only). Returns the
+ * updated transport. Surfaces the server's error message (e.g. the 400 for an
+ * invalid transition or the 403 when the caller is not the assigned driver) via
+ * ApiError.
+ */
+export async function updateTransportStatus(
+  id: string,
+  status: 'in_progress' | 'completed',
+): Promise<Transport> {
+  const res = await apiFetch(`/api/transports/${id}/status`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to update transport status.');
+  }
+
+  return data;
+}
+
+/**
  * GET /api/transport-types — the facility's active transport type categories, used
  * to populate the transport-request form's type dropdown. This endpoint is owned
  * by ttype-001; here it is consumed read-only. Surfaces the server's error message

@@ -9,6 +9,7 @@ import {
   listTransports,
   rejectTransport,
   updateTransport,
+  updateTransportStatus,
 } from '../controllers/transportController';
 
 /**
@@ -32,7 +33,9 @@ import {
  * only, with a driver assignment auto-transitioning an `approved` request to
  * `scheduled` (transport-008). GET /driver/my-schedule returns the logged-in
  * driver's assigned transports for a given day (defaults to today), sorted by time
- * — driver only (driver-001). The controller applies the role-specific rules.
+ * — driver only (driver-001). PUT /:id/status lets the assigned driver advance a
+ * trip along scheduled → in_progress → completed — driver only, with invalid
+ * transitions rejected (driver-002). The controller applies the role-specific rules.
  */
 export const transportRouter: Router = Router();
 
@@ -47,4 +50,5 @@ transportRouter.post('/', authorize('admin', 'case_manager', 'resident'), create
 transportRouter.put('/:id/approve', authorize('admin', 'case_manager'), approveTransport);
 transportRouter.put('/:id/reject', authorize('admin', 'case_manager'), rejectTransport);
 transportRouter.put('/:id/cancel', authorize('admin', 'case_manager', 'resident'), cancelTransport);
+transportRouter.put('/:id/status', authorize('driver'), updateTransportStatus);
 transportRouter.put('/:id', authorize('admin', 'case_manager'), updateTransport);

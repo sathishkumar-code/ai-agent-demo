@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { driverSchedule, type Transport } from '../lib/transports';
+import { driverSchedule, updateTransportStatus, type Transport } from '../lib/transports';
 
 /** Formats a Date as a local `YYYY-MM-DD` string (matches the stored trip date). */
 function toDateString(date: Date): string {
@@ -56,11 +56,34 @@ export default function DriverSchedule() {
   const [transports, setTransports] = useState<Transport[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  /**
+   * Advances a trip's status (driver-002). 'Start' moves a scheduled trip to
+   * in_progress; 'Complete' moves an in_progress trip to completed. On success the
+   * row's status updates in place; on failure the server's message is surfaced.
+   */
+  async function changeStatus(id: string, status: 'in_progress' | 'completed') {
+    setActionError('');
+    setUpdatingId(id);
+    try {
+      const updated = await updateTransportStatus(id, status);
+      setTransports((list) =>
+        list.map((t) => (t._id === id ? { ...t, status: updated.status } : t)),
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update status.');
+    } finally {
+      setUpdatingId(null);
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError('');
+    setActionError('');
     driverSchedule(date)
       .then((list) => {
         if (cancelled) return;
@@ -121,6 +144,12 @@ export default function DriverSchedule() {
         </p>
       )}
 
+      {actionError && (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {actionError}
+        </p>
+      )}
+
       <div className="mt-4 overflow-hidden rounded-lg bg-white shadow">
         {loading ? (
           <p className="p-4 text-slate-500">Loading…</p>
@@ -138,6 +167,7 @@ export default function DriverSchedule() {
                 <th className="px-4 py-3 font-medium">Medical Needs</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Notes</th>
+                <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -157,6 +187,32 @@ export default function DriverSchedule() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{statusLabel(transport.status)}</td>
                   <td className="px-4 py-3 text-slate-600">{transport.notes || '—'}</td>
+                  <td className="px-4 py-3">
+                    {transport.status === 'scheduled' && (
+                      <button
+                        type="button"
+                        disabled={updatingId === transport._id}
+                        onClick={() => changeStatus(transport._id, 'in_progress')}
+                        className="rounded-md bg-slate-800 px-3 py-1 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+                      >
+                        Start
+                      </button>
+                    )}
+                    {transport.status === 'in_progress' && (
+                      <button
+                        type="button"
+                        disabled={updatingId === transport._id}
+                        onClick={() => changeStatus(transport._id, 'completed')}
+                        className="rounded-md bg-green-700 px-3 py-1 text-sm font-medium text-white hover:bg-green-600 disabled:opacity-50"
+                      >
+                        Complete
+                      </button>
+                    )}
+                    {transport.status !== 'scheduled' &&
+                      transport.status !== 'in_progress' && (
+                        <span className="text-slate-400">—</span>
+                      )}
+                  </td>
                 </tr>
               ))}
             </tbody>

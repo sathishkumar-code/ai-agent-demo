@@ -112,4 +112,72 @@ describe('DriverSchedule', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Access denied');
   });
+
+  // driver-002 verification step 6: the driver starts and completes a trip from the
+  // schedule, and a completed trip exposes no action buttons.
+  it('shows a Start button on a scheduled trip and moves it to In Progress', async () => {
+    vi.spyOn(transports, 'driverSchedule').mockResolvedValue([
+      trip({ _id: 't1', time: '09:00', status: 'scheduled' }),
+    ]);
+    const update = vi
+      .spyOn(transports, 'updateTransportStatus')
+      .mockResolvedValue(trip({ _id: 't1', time: '09:00', status: 'in_progress' }));
+
+    render(<DriverSchedule />);
+
+    const startButton = await screen.findByRole('button', { name: 'Start' });
+    fireEvent.click(startButton);
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith('t1', 'in_progress'));
+    // The row now reads In Progress and offers Complete instead of Start.
+    expect(await screen.findByText('In Progress')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Complete' })).toBeInTheDocument();
+  });
+
+  it('shows a Complete button on an in_progress trip and moves it to Completed', async () => {
+    vi.spyOn(transports, 'driverSchedule').mockResolvedValue([
+      trip({ _id: 't1', time: '09:00', status: 'in_progress' }),
+    ]);
+    const update = vi
+      .spyOn(transports, 'updateTransportStatus')
+      .mockResolvedValue(trip({ _id: 't1', time: '09:00', status: 'completed' }));
+
+    render(<DriverSchedule />);
+
+    const completeButton = await screen.findByRole('button', { name: 'Complete' });
+    fireEvent.click(completeButton);
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith('t1', 'completed'));
+    expect(await screen.findByText('Completed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Complete' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+  });
+
+  it('shows no action buttons on a completed trip', async () => {
+    vi.spyOn(transports, 'driverSchedule').mockResolvedValue([
+      trip({ _id: 't1', time: '09:00', status: 'completed' }),
+    ]);
+
+    render(<DriverSchedule />);
+
+    await screen.findByText('Completed');
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Complete' })).not.toBeInTheDocument();
+  });
+
+  it('surfaces the server error when a status update fails', async () => {
+    vi.spyOn(transports, 'driverSchedule').mockResolvedValue([
+      trip({ _id: 't1', time: '09:00', status: 'scheduled' }),
+    ]);
+    vi.spyOn(transports, 'updateTransportStatus').mockRejectedValue(
+      new Error('Invalid status transition'),
+    );
+
+    render(<DriverSchedule />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid status transition');
+  });
 });
