@@ -960,6 +960,78 @@ describe('TransportsPage edit (transport-008)', () => {
     );
   });
 
+  it('assigns a driver via the dropdown and the row becomes Scheduled (transport-009)', async () => {
+    // An approved request with no driver — the transport-009 assignment flow.
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-appr',
+        status: 'approved',
+        assignedDriverId: undefined,
+        assignedDriver: null,
+      }),
+    ]);
+    const updateSpy = vi.spyOn(transportsApi, 'updateTransport').mockResolvedValue(
+      makeCreatedTransport({ _id: 'lt-appr', status: 'scheduled', assignedDriverId: 'd1' }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+
+    // The driver dropdown offers only available drivers (from listAvailableDrivers).
+    // Wait for the async driver list to load so the option is present.
+    await dialog.findByRole('option', { name: 'Dave Driver' });
+    const driverSelect = dialog.getByLabelText('Driver');
+
+    fireEvent.change(driverSelect, { target: { value: 'd1' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }));
+
+    // The server auto-transitions approved + driver → scheduled; the row reflects it.
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+    expect(updateSpy).toHaveBeenCalledWith(
+      'lt-appr',
+      expect.objectContaining({ assignedDriverId: 'd1', outsideAgency: false }),
+    );
+  });
+
+  it('switching to outside agency hides the driver dropdown and clears the driver (transport-009)', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-sched', status: 'scheduled' }),
+    ]);
+    const updateSpy = vi.spyOn(transportsApi, 'updateTransport').mockResolvedValue(
+      makeCreatedTransport({
+        _id: 'lt-sched',
+        status: 'scheduled',
+        outsideAgency: true,
+        assignedDriverId: undefined,
+      }),
+    );
+
+    renderPage();
+
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+
+    // The driver dropdown is present until outside agency is chosen.
+    expect(dialog.getByLabelText('Driver')).toBeInTheDocument();
+    fireEvent.click(dialog.getByLabelText('Outside agency'));
+    expect(dialog.queryByLabelText('Driver')).not.toBeInTheDocument();
+
+    fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    // The driver is cleared client-side (empty assignedDriverId) when outside agency is on.
+    expect(updateSpy).toHaveBeenCalledWith(
+      'lt-sched',
+      expect.objectContaining({ outsideAgency: true, assignedDriverId: '' }),
+    );
+  });
+
   it('does not show an Edit action to a resident', async () => {
     localStorage.setItem(
       'tc.user',

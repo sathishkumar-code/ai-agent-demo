@@ -871,8 +871,17 @@ export async function cancelTransport(req: Request, res: Response): Promise<Resp
  *   (null/'') unassigns the driver;
  * - `medicalNeeds`, when supplied, is fully validated.
  *
- * When a driver is assigned by this edit and the request was `approved`, it
- * auto-transitions to `scheduled` (Notes). Returns 200 with the updated transport.
+ * Driver assignment / reassignment (transport-009):
+ * - Assigning a driver to an `approved` request auto-transitions it to `scheduled`;
+ *   the same promotion applies when the trip is handed to an outside agency.
+ * - Setting `outsideAgency` to true clears any in-house `assignedDriverId` (an
+ *   external agency handles the trip).
+ * - Driver arrangements are frozen once the trip is `in_progress`: a request in
+ *   that status may not have its driver (re)assigned nor its outside-agency flag
+ *   changed → 400 { error: 'Cannot reassign a driver once transport is in progress' }.
+ *   Reassignment is only allowed before `in_progress`.
+ *
+ * Returns 200 with the updated transport.
  */
 export async function updateTransport(req: Request, res: Response): Promise<Response> {
   const facilityId = req.user?.facilityId;
@@ -912,6 +921,31 @@ export async function updateTransport(req: Request, res: Response): Promise<Resp
     medicalNeeds,
     notes,
   } = req.body ?? {};
+
+  // Driver arrangements are frozen once the trip is underway: an in_progress
+  // request may not have its driver (re)assigned nor its outside-agency flag
+  // changed — reassignment is only allowed before 'in_progress' (transport-009).
+  // Other fields remain editable, so this only fires when the request would
+  // actually change the driver arrangement (the edit form re-sends the current
+  // driver/outsideAgency values unchanged when only other fields are edited).
+  if (transport.status === 'in_progress') {
+    let requestedDriverId: string | undefined;
+    if (assignedDriverId === undefined) {
+      requestedDriverId = transport.assignedDriverId?.toString();
+    } else if (assignedDriverId === null || assignedDriverId === '') {
+      requestedDriverId = undefined;
+    } else {
+      requestedDriverId = String(assignedDriverId);
+    }
+    const requestedOutside = outsideAgency === undefined ? transport.outsideAgency : outsideAgency;
+    const driverChanged = requestedDriverId !== transport.assignedDriverId?.toString();
+    const outsideChanged = requestedOutside !== transport.outsideAgency;
+    if (driverChanged || outsideChanged) {
+      return res
+        .status(400)
+        .json({ error: 'Cannot reassign a driver once transport is in progress' });
+    }
+  }
 
   // Validate every supplied scalar first; nothing is mutated until all checks pass.
   if (date !== undefined && !isNonBlankString(date)) {
@@ -1021,8 +1055,17 @@ export async function updateTransport(req: Request, res: Response): Promise<Resp
   if (dropoffLocation !== undefined) {
     transport.dropoffLocation = dropoffLocation.trim();
   }
+  // Handing the trip to an outside agency clears any in-house driver assignment
+  // (transport-009: setting outsideAgency to true clears assignedDriverId). Track
+  // whether it was enabled so an approved request can be promoted to scheduled below.
+  let outsideAgencyEnabled = false;
   if (outsideAgency !== undefined) {
     transport.outsideAgency = outsideAgency;
+    if (outsideAgency === true) {
+      transport.assignedDriverId = undefined;
+      driverAssignedNow = false;
+      outsideAgencyEnabled = true;
+    }
   }
   if (notes !== undefined) {
     transport.notes = notes.trim();
@@ -1040,8 +1083,9 @@ export async function updateTransport(req: Request, res: Response): Promise<Resp
     transport.returnTime = isTimeString(returnTime) ? returnTime.trim() : undefined;
   }
 
-  // A driver assigned by this edit promotes an approved request to scheduled (Notes).
-  if (driverAssignedNow && transport.status === 'approved') {
+  // Assigning a driver — or handing the trip to an outside agency — promotes an
+  // approved request to scheduled (transport-009 Notes: approved + driver = scheduled).
+  if ((driverAssignedNow || outsideAgencyEnabled) && transport.status === 'approved') {
     transport.status = 'scheduled';
   }
 
