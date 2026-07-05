@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { getStoredUser } from '../lib/auth';
 import { listResidents, type AmbulatoryStatus, type Resident } from '../lib/residents';
 import { listAvailableDrivers, type StaffMember } from '../lib/staff';
@@ -48,6 +49,16 @@ const STATUS_FILTER_OPTIONS: { value: TransportStatus; label: string }[] = [
   { value: 'cancelled', label: 'Cancelled' },
   { value: 'rejected', label: 'Rejected' },
 ];
+
+/** The set of statuses accepted as a `?status=` deep-link filter (dash-001). */
+const VALID_STATUS_FILTERS = new Set<TransportStatus>(
+  STATUS_FILTER_OPTIONS.map((option) => option.value),
+);
+
+/** Narrows a raw `?status=` query value to a valid filter, or '' when absent/unknown. */
+function statusFromParam(raw: string | null): TransportStatus | '' {
+  return raw && VALID_STATUS_FILTERS.has(raw as TransportStatus) ? (raw as TransportStatus) : '';
+}
 
 /** Human-readable label for a transport status (e.g. 'scheduled' → 'Scheduled'). */
 function statusLabel(status: Transport['status']): string {
@@ -105,14 +116,21 @@ export default function TransportsPage() {
   const user = getStoredUser();
   const isResident = user?.role === 'resident';
 
+  // Deep-link support (dash-001): the dashboard's Pending Approvals card navigates
+  // to /transports?status=pending_approval, so the list opens pre-filtered.
+  const [searchParams] = useSearchParams();
+
   const [transports, setTransports] = useState<Transport[]>([]);
   const [residents, setResidents] = useState<Resident[]>([]);
   const [transportTypes, setTransportTypes] = useState<TransportType[]>([]);
   const [drivers, setDrivers] = useState<StaffMember[]>([]);
   const [showForm, setShowForm] = useState(false);
 
-  // List filters (transport-003), applied server-side.
-  const [statusFilter, setStatusFilter] = useState<TransportStatus | ''>('');
+  // List filters (transport-003), applied server-side. The status filter seeds
+  // from the URL so a /transports?status=… deep-link opens pre-filtered (dash-001).
+  const [statusFilter, setStatusFilter] = useState<TransportStatus | ''>(() =>
+    statusFromParam(searchParams.get('status')),
+  );
   const [fromDateFilter, setFromDateFilter] = useState('');
   const [toDateFilter, setToDateFilter] = useState('');
 

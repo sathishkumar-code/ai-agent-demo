@@ -462,6 +462,27 @@ describe('TransportsPage list (transport-003)', () => {
     );
   });
 
+  it('seeds the status filter from the URL query param (dash-001 deep-link)', async () => {
+    const listSpy = vi
+      .spyOn(transportsApi, 'listTransports')
+      .mockResolvedValue([makeListItem({ status: 'pending_approval' })]);
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/transports?status=pending_approval']}>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    // The initial load is already filtered to pending_approval, and the select
+    // reflects it, so the dashboard's Pending Approvals card lands on a filtered list.
+    await waitFor(() =>
+      expect(listSpy).toHaveBeenCalledWith({ status: 'pending_approval' }),
+    );
+    expect(screen.getByLabelText('Filter by status')).toHaveValue('pending_approval');
+  });
+
   it('re-queries the server when the date range changes', async () => {
     const listSpy = vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([makeListItem()]);
 

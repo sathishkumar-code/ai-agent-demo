@@ -3,14 +3,18 @@ import { getStoredUser } from '../lib/auth';
 import LogoutButton from '../components/LogoutButton';
 import DriverSchedule from '../components/DriverSchedule';
 import NotificationBell from '../components/NotificationBell';
+import AdminDashboard from '../components/AdminDashboard';
 
 /**
- * Placeholder landing page for non-super_admin roles after login. Role-specific
- * dashboards are implemented in features dash-001 and dash-002. Admins get a link
- * into Staff Management (staff-001); drivers see their daily schedule (driver-001).
+ * Landing page for non-super_admin roles after login. Admin and case_manager see
+ * the operational dashboard (dash-001: pending approvals, today's schedule, this
+ * week's upcoming, and monthly stats); admins also get a link into Staff
+ * Management (staff-001). Drivers see their daily schedule (driver-001). The
+ * resident dashboard lands in dash-002.
  */
 export default function DashboardPage() {
   const user = getStoredUser();
+  const isStaff = user?.role === 'admin' || user?.role === 'case_manager';
   return (
     <div className="min-h-screen bg-slate-50 p-8">
       <div className="flex items-start justify-between">
@@ -44,6 +48,8 @@ export default function DashboardPage() {
           </Link>
         </nav>
       )}
+
+      {isStaff && <AdminDashboard />}
 
       {user?.role === 'driver' && <DriverSchedule />}
     </div>
