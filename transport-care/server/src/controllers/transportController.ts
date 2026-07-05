@@ -490,6 +490,63 @@ export async function listTransports(req: Request, res: Response): Promise<Respo
 }
 
 /**
+ * Formats a Date as a local `YYYY-MM-DD` string — the same shape transports are
+ * stored in. Used to default the driver schedule to "today" when no date is given.
+ */
+function todayDateString(now: Date = new Date()): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * GET /api/transports/driver/my-schedule?date=YYYY-MM-DD
+ *
+ * Returns the transports assigned to the logged-in driver for a single day
+ * (driver-001). The route's authorize guard admits only `driver` — staff and the
+ * global super_admin are refused (403 in middleware).
+ *
+ * The list is scoped three ways, so a driver only ever sees their own trips in
+ * their own facility:
+ *  - `facilityId` from the authenticated token (never the request) — no
+ *    cross-facility leak;
+ *  - `assignedDriverId` forced to the logged-in driver's id — they cannot see
+ *    another driver's schedule;
+ *  - `date` equal to the `?date=` query value, or today (server-local) when it is
+ *    omitted. Dates are stored as `YYYY-MM-DD` strings, so this is an exact match.
+ *
+ * Entries are sorted by `time` ascending and carry the populated resident and
+ * transport type names alongside the trip details (time, pickup, drop-off,
+ * medical needs, status, notes).
+ */
+export async function driverSchedule(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  // Default to today (server-local) when no date is supplied; a plain-string query
+  // value is used as-is (guards against query-object injection).
+  const { date } = req.query;
+  const targetDate =
+    typeof date === 'string' && date.trim().length > 0 ? date.trim() : todayDateString();
+
+  const transports = (await Transport.find({
+    facilityId: new Types.ObjectId(facilityId),
+    assignedDriverId: new Types.ObjectId(userId),
+    date: targetDate,
+  })
+    .populate('residentId', 'name')
+    .populate('transportTypeId', 'name')
+    .sort({ time: 1 })
+    .lean()) as unknown as PopulatedLeanTransport[];
+
+  return res.status(200).json(transports.map(toTransportListEntry));
+}
+
+/**
  * A resident populated with their name and medical/lodging profile, via
  * `.populate('residentId', 'name residentProfile')`. `passwordHash` is never
  * selected, so it cannot leak.

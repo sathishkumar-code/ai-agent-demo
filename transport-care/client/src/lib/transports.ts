@@ -144,6 +144,29 @@ export async function listTransports(filters: TransportListFilters = {}): Promis
 }
 
 /**
+ * GET /api/transports/driver/my-schedule — the logged-in driver's assigned
+ * transports for a single day (driver-001). When `date` (YYYY-MM-DD) is omitted the
+ * server defaults to today. Entries are sorted by time ascending and carry the
+ * populated resident and transport type names alongside the trip details. Surfaces
+ * the server's error message via ApiError.
+ */
+export async function driverSchedule(date?: string): Promise<Transport[]> {
+  const params = new URLSearchParams();
+  if (date && date.trim()) params.set('date', date.trim());
+  const query = params.toString();
+
+  const res = await apiFetch(`/api/transports/driver/my-schedule${query ? `?${query}` : ''}`);
+  const data = (await res.json().catch(() => [])) as Transport[] | { error?: string };
+
+  if (!res.ok) {
+    const message = (data as { error?: string }).error ?? 'Failed to load your schedule.';
+    throw new ApiError(res.status, message);
+  }
+
+  return Array.isArray(data) ? data : [];
+}
+
+/**
  * POST /api/transports — creates a transport request (admin or case_manager). A
  * staff-created request is auto-approved server-side (status 'scheduled' when a
  * driver/outside agency is set). Surfaces the server's

@@ -4,6 +4,7 @@ import {
   approveTransport,
   cancelTransport,
   createTransport,
+  driverSchedule,
   getTransport,
   listTransports,
   rejectTransport,
@@ -29,12 +30,17 @@ import {
  * their own pending/approved requests, becoming `cancelled` (transport-007). PUT
  * /:id edits an editable (non-completed, non-cancelled) request — admin/case_manager
  * only, with a driver assignment auto-transitioning an `approved` request to
- * `scheduled` (transport-008). The controller applies the role-specific rules.
+ * `scheduled` (transport-008). GET /driver/my-schedule returns the logged-in
+ * driver's assigned transports for a given day (defaults to today), sorted by time
+ * — driver only (driver-001). The controller applies the role-specific rules.
  */
 export const transportRouter: Router = Router();
 
 transportRouter.use(authenticate);
 
+// The driver schedule is a static path and must be registered before `/:id` so it
+// is not shadowed by the param route.
+transportRouter.get('/driver/my-schedule', authorize('driver'), driverSchedule);
 transportRouter.get('/', authorize('admin', 'case_manager', 'resident'), listTransports);
 transportRouter.get('/:id', authorize('admin', 'case_manager', 'resident'), getTransport);
 transportRouter.post('/', authorize('admin', 'case_manager', 'resident'), createTransport);
