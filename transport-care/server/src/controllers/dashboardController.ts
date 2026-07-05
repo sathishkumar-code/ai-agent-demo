@@ -188,3 +188,66 @@ export async function dashboardOverview(req: Request, res: Response): Promise<Re
     monthStats,
   });
 }
+
+/** How many of the resident's most recent requests the dashboard surfaces. */
+const RECENT_REQUESTS_LIMIT = 10;
+
+/** The active statuses a resident's "upcoming transports" card lists. */
+const UPCOMING_STATUSES = ['approved', 'scheduled'] as const;
+
+/**
+ * GET /api/dashboard/resident
+ *
+ * The resident's own dashboard (dash-002). The route's authorize guard admits
+ * only `resident` — staff, drivers, and the global super_admin are refused (403 in
+ * middleware). Everything is scoped to BOTH the caller's facility and their own id
+ * (taken from the authenticated token, never the request), so a resident only ever
+ * sees their own requests and never another resident's or another facility's data.
+ *
+ * Returns:
+ * - `upcomingTransports` — the resident's approved/scheduled trips dated today or
+ *   later, soonest first (date ascending), with populated resident/type/driver
+ *   names.
+ * - `recentRequests` — the resident's last 10 requests (any status), newest first
+ *   by creation time.
+ *
+ * Dates are stored as `YYYY-MM-DD` strings, so the `>= today` filter uses plain
+ * string comparison (lexicographic order matches chronological order).
+ */
+export async function dashboardResident(req: Request, res: Response): Promise<Response> {
+  // Scope everything to the acting resident's facility AND their own id. Both are
+  // taken from the token; a missing facilityId means a mis-scoped caller (the
+  // global super_admin, who cannot read facility-internal data).
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const facilityObjectId = new Types.ObjectId(facilityId);
+  const residentObjectId = new Types.ObjectId(userId);
+
+  const today = dateString(new Date());
+
+  // Upcoming: approved or scheduled, dated today or later, soonest first.
+  const upcomingTransports = await findScheduleEntries({
+    facilityId: facilityObjectId,
+    residentId: residentObjectId,
+    status: { $in: UPCOMING_STATUSES },
+    date: { $gte: today },
+  });
+
+  // Recent history: the resident's last 10 requests (any status), newest first.
+  const recent = (await Transport.find({
+    facilityId: facilityObjectId,
+    residentId: residentObjectId,
+  })
+    .populate('residentId', 'name')
+    .populate('transportTypeId', 'name')
+    .populate('assignedDriverId', 'name')
+    .sort({ createdAt: -1 })
+    .limit(RECENT_REQUESTS_LIMIT)
+    .lean()) as unknown as PopulatedLeanTransport[];
+  const recentRequests = recent.map(toDashboardEntry);
+
+  return res.status(200).json({ upcomingTransports, recentRequests });
+}

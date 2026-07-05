@@ -4,13 +4,15 @@ import LogoutButton from '../components/LogoutButton';
 import DriverSchedule from '../components/DriverSchedule';
 import NotificationBell from '../components/NotificationBell';
 import AdminDashboard from '../components/AdminDashboard';
+import ResidentDashboard from '../components/ResidentDashboard';
 
 /**
  * Landing page for non-super_admin roles after login. Admin and case_manager see
  * the operational dashboard (dash-001: pending approvals, today's schedule, this
  * week's upcoming, and monthly stats); admins also get a link into Staff
- * Management (staff-001). Drivers see their daily schedule (driver-001). The
- * resident dashboard lands in dash-002.
+ * Management (staff-001). Drivers see their daily schedule (driver-001). Residents
+ * see their own dashboard (dash-002: upcoming trips, recent requests, and a
+ * prominent New Transport Request button).
  */
 export default function DashboardPage() {
   const user = getStoredUser();
@@ -50,6 +52,8 @@ export default function DashboardPage() {
       )}
 
       {isStaff && <AdminDashboard />}
+
+      {user?.role === 'resident' && <ResidentDashboard />}
 
       {user?.role === 'driver' && <DriverSchedule />}
     </div>

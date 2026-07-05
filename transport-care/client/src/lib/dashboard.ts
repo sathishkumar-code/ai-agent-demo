@@ -64,3 +64,28 @@ export async function getDashboardOverview(): Promise<DashboardOverview> {
 
   return data;
 }
+
+/** The resident's own dashboard (dash-002). */
+export interface ResidentDashboard {
+  /** Approved/scheduled trips dated today or later, soonest first. */
+  upcomingTransports: DashboardTransport[];
+  /** The resident's last 10 requests (any status), newest first. */
+  recentRequests: DashboardTransport[];
+}
+
+/**
+ * GET /api/dashboard/resident — the resident's own dashboard (dash-002): their
+ * upcoming approved/scheduled trips and their last 10 requests, scoped to the
+ * logged-in resident server-side. Surfaces the server's error message via
+ * ApiError.
+ */
+export async function getResidentDashboard(): Promise<ResidentDashboard> {
+  const res = await apiFetch('/api/dashboard/resident');
+  const data = (await res.json().catch(() => ({}))) as ResidentDashboard & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to load your dashboard.');
+  }
+
+  return data;
+}
