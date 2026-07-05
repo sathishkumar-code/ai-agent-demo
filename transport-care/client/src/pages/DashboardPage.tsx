@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { getStoredUser } from '../lib/auth';
 import LogoutButton from '../components/LogoutButton';
 import DriverSchedule from '../components/DriverSchedule';
+import NotificationBell from '../components/NotificationBell';
 
 /**
  * Placeholder landing page for non-super_admin roles after login. Role-specific
@@ -14,7 +15,10 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-slate-50 p-8">
       <div className="flex items-start justify-between">
         <h1 className="text-2xl font-bold text-slate-800">Dashboard</h1>
-        <LogoutButton />
+        <div className="flex items-center gap-3">
+          <NotificationBell />
+          <LogoutButton />
+        </div>
       </div>
       <p className="mt-2 text-slate-500">
         Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).

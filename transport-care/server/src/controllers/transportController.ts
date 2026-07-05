@@ -14,6 +14,14 @@ import {
   type TransportMedicalNeeds,
   type TransportStatus,
 } from '../models/transport';
+import {
+  notifyTransportApproved,
+  notifyTransportAssigned,
+  notifyTransportCancelled,
+  notifyTransportCreated,
+  notifyTransportRejected,
+  notifyTransportStatusChanged,
+} from '../services/notificationService';
 
 /** Narrows an unknown value to a valid ambulatory status. */
 function isAmbulatoryStatus(value: unknown): value is AmbulatoryStatus {
@@ -363,6 +371,10 @@ export async function createTransport(req: Request, res: Response): Promise<Resp
     createdBy: creatorObjectId,
     approvedBy,
   });
+
+  // Notify the facility's admins/case managers that a request was created
+  // (notif-002). Best-effort: a notification failure never fails the create.
+  await notifyTransportCreated(req, transport);
 
   return res.status(201).json(toTransportResponse(transport));
 }
@@ -768,6 +780,13 @@ export async function approveTransport(req: Request, res: Response): Promise<Res
   transport.approvedBy = new Types.ObjectId(userId);
   await transport.save();
 
+  // Notify the resident their request was approved; when the approval also
+  // assigned a driver, notify that driver too (notif-002).
+  await notifyTransportApproved(req, transport, userId);
+  if (transport.assignedDriverId) {
+    await notifyTransportAssigned(req, transport, userId);
+  }
+
   return res.status(200).json(toTransportResponse(transport));
 }
 
@@ -824,6 +843,9 @@ export async function rejectTransport(req: Request, res: Response): Promise<Resp
   transport.status = 'rejected';
   transport.rejectionReason = rejectionReason.trim();
   await transport.save();
+
+  // Notify the resident their request was rejected, including the reason (notif-002).
+  await notifyTransportRejected(req, transport, userId);
 
   return res.status(200).json(toTransportResponse(transport));
 }
@@ -897,6 +919,10 @@ export async function cancelTransport(req: Request, res: Response): Promise<Resp
 
   transport.status = 'cancelled';
   await transport.save();
+
+  // Notify all relevant parties (staff, resident, assigned driver) of the
+  // cancellation, excluding whoever performed it (notif-002).
+  await notifyTransportCancelled(req, transport, userId);
 
   return res.status(200).json(toTransportResponse(transport));
 }
@@ -1148,6 +1174,12 @@ export async function updateTransport(req: Request, res: Response): Promise<Resp
 
   await transport.save();
 
+  // Notify a newly assigned driver they have a transport (notif-002:
+  // transport:assigned). Only fires when this edit actually assigned a driver.
+  if (driverAssignedNow) {
+    await notifyTransportAssigned(req, transport, userId);
+  }
+
   return res.status(200).json(toTransportResponse(transport));
 }
 
@@ -1213,6 +1245,10 @@ export async function updateTransportStatus(req: Request, res: Response): Promis
 
   transport.status = status;
   await transport.save();
+
+  // Notify all relevant parties (staff + resident) of the status change,
+  // excluding the acting driver (notif-002: transport:status_changed).
+  await notifyTransportStatusChanged(req, transport, userId);
 
   return res.status(200).json(toTransportResponse(transport));
 }

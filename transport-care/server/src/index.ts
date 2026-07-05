@@ -13,7 +13,11 @@ async function start(): Promise<void> {
 
   // Wrap Express in a raw HTTP server so Socket.IO can share the same port.
   const httpServer = createServer(app);
-  createSocketServer(httpServer);
+  const io = createSocketServer(httpServer);
+
+  // Expose the Socket.IO server to route handlers via `req.app.get('io')` so
+  // transport mutations can push real-time notifications (notif-002).
+  app.set('io', io);
 
   httpServer.listen(env.port, () => {
     console.log(`TransportCare API listening on port ${env.port}`);
