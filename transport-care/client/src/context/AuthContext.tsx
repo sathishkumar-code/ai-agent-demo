@@ -1,5 +1,6 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { logout as invalidateServerSession } from '../lib/api';
+import { connectSocket, disconnectSocket } from '../lib/socket';
 import {
   clearSession as clearStoredSession,
   getRefreshToken,
@@ -29,6 +30,17 @@ const AuthContext = createContext<AuthContextValue | null>(null);
  */
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(() => loadPersistedUser());
+
+  // Keep the real-time connection in lockstep with auth: open a socket whenever
+  // a user is signed in (including a session restored from storage on load) and
+  // close it on logout. Runs on mount and whenever the user changes.
+  useEffect(() => {
+    if (user) {
+      connectSocket();
+    } else {
+      disconnectSocket();
+    }
+  }, [user]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
