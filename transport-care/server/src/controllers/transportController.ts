@@ -635,3 +635,78 @@ export async function getTransport(req: Request, res: Response): Promise<Respons
 
   return res.status(200).json(toTransportDetail(transport));
 }
+
+/**
+ * PUT /api/transports/:id/approve
+ *
+ * Approves a pending resident-created request (transport-005). The route's
+ * authorize guard admits only `admin` and `case_manager` — a resident cannot
+ * approve their own request (403 in middleware). The lookup is facility-scoped
+ * from the authenticated token (never the request), so a request in another
+ * facility is invisible → 404; the global super_admin has no facilityId and
+ * cannot touch facility-internal data → 403.
+ *
+ * - Only a request currently in `pending_approval` may be approved; approving a
+ *   request in any other status → 400 { error: 'Request is not pending approval' }.
+ * - When `assignedDriverId` is supplied in the body it must be an active,
+ *   available in-house driver of this facility (hard constraint: only available
+ *   drivers are assignable); the request becomes `scheduled` with that driver
+ *   set. An invalid/unavailable driver → 400.
+ * - When no driver is supplied the request becomes `approved` (awaiting a driver).
+ * - `approvedBy` is set to the approving user in both cases.
+ * - Returns 200 with the updated transport.
+ */
+export async function approveTransport(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  const facilityObjectId = new Types.ObjectId(facilityId);
+
+  // Facility scope — a request in another facility is invisible (no cross-facility leak).
+  const transport = await Transport.findOne({ _id: id, facilityId: facilityObjectId });
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Only a pending request may be approved; any other status is a no-op → 400.
+  if (transport.status !== 'pending_approval') {
+    return res.status(400).json({ error: 'Request is not pending approval' });
+  }
+
+  // Optional driver: when supplied, it must be an active, available in-house
+  // driver of this facility. Assigning one schedules the trip; otherwise the
+  // request is approved and awaits a driver.
+  const { assignedDriverId } = req.body ?? {};
+  if (assignedDriverId !== undefined && assignedDriverId !== null && assignedDriverId !== '') {
+    if (!isValidObjectId(assignedDriverId)) {
+      return res.status(400).json({ error: 'assignedDriverId is invalid' });
+    }
+    const driver = await User.findOne({
+      _id: assignedDriverId,
+      facilityId: facilityObjectId,
+      role: 'driver',
+      status: 'active',
+      'driverProfile.isAvailable': true,
+    });
+    if (!driver) {
+      return res.status(400).json({ error: 'Assigned driver is not available' });
+    }
+    transport.assignedDriverId = driver._id as Types.ObjectId;
+    transport.status = 'scheduled';
+  } else {
+    transport.status = 'approved';
+  }
+
+  transport.approvedBy = new Types.ObjectId(userId);
+  await transport.save();
+
+  return res.status(200).json(toTransportResponse(transport));
+}

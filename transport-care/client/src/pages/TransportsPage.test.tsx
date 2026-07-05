@@ -492,3 +492,91 @@ describe('TransportsPage list (transport-003)', () => {
     expect(listSpy).toHaveBeenCalled();
   });
 });
+
+/**
+ * Covers transport-005 step 6: a staff member sees an Approve button on a pending
+ * request, clicks it, and the row's status changes to "Approved". A resident sees
+ * no Approve action.
+ */
+describe('TransportsPage approve (transport-005)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'a1', name: 'Ada Admin', role: 'admin', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Physician Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('approves a pending request and updates the row status', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    ]);
+    const approveSpy = vi.spyOn(transportsApi, 'approveTransport').mockResolvedValue(
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'approved',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: 'a1',
+      }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('Pending Approval')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    // The row flips to "Approved" and the Approve button is gone.
+    await waitFor(() => expect(table.getByText('Approved')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(approveSpy).toHaveBeenCalledWith('lt-pending');
+  });
+
+  it('does not show an Approve action to a resident', async () => {
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        residentId: 'res1',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Physician Visit');
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+});

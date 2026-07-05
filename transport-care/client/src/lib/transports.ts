@@ -145,6 +145,33 @@ export async function createTransport(input: TransportInput): Promise<Transport>
 }
 
 /**
+ * PUT /api/transports/:id/approve — approves a pending resident request
+ * (transport-005; admin or case_manager only). When `assignedDriverId` is
+ * supplied the request becomes 'scheduled' with that driver; otherwise it becomes
+ * 'approved'. Returns the updated transport. Surfaces the server's error message
+ * (e.g. the 400 for a request that is no longer pending) via ApiError.
+ */
+export async function approveTransport(
+  id: string,
+  assignedDriverId?: string,
+): Promise<Transport> {
+  const body = assignedDriverId ? { assignedDriverId } : {};
+  const res = await apiFetch(`/api/transports/${id}/approve`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to approve transport request.');
+  }
+
+  return data;
+}
+
+/**
  * GET /api/transport-types — the facility's active transport type categories, used
  * to populate the transport-request form's type dropdown. This endpoint is owned
  * by ttype-001; here it is consumed read-only. Surfaces the server's error message

@@ -3,6 +3,7 @@ import { getStoredUser } from '../lib/auth';
 import { listResidents, type Resident } from '../lib/residents';
 import { listAvailableDrivers, type StaffMember } from '../lib/staff';
 import {
+  approveTransport,
   createTransport,
   listTransports,
   listTransportTypes,
@@ -86,6 +87,10 @@ export default function TransportsPage() {
 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Ids currently being approved, so the row's Approve button disables while the
+  // request is in flight (and re-enables if the server rejects it).
+  const [approvingIds, setApprovingIds] = useState<Set<string>>(new Set());
 
   // Load the option lists for the form's dropdowns. A resident only needs the
   // transport types — they book for themselves and cannot pick a driver, and the
@@ -192,6 +197,30 @@ export default function TransportsPage() {
       setError(err instanceof Error ? err.message : 'Failed to create transport request.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  /**
+   * Staff approves a pending request (transport-005). The server flips the status
+   * to 'approved' (no driver here) and stamps approvedBy; the row updates in place.
+   * A rejection (e.g. it is no longer pending) surfaces the server's message.
+   */
+  async function handleApprove(id: string): Promise<void> {
+    setError('');
+    setApprovingIds((prev) => new Set(prev).add(id));
+    try {
+      const updated = await approveTransport(id);
+      setTransports((prev) =>
+        prev.map((t) => (t._id === id ? { ...t, ...updated } : t)),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to approve transport request.');
+    } finally {
+      setApprovingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -580,6 +609,7 @@ export default function TransportsPage() {
                 <th className="px-4 py-3 font-medium">Dropoff</th>
                 <th className="px-4 py-3 font-medium">Driver</th>
                 <th className="px-4 py-3 font-medium">Status</th>
+                {!isResident && <th className="px-4 py-3 font-medium">Actions</th>}
               </tr>
             </thead>
             <tbody>
@@ -600,6 +630,20 @@ export default function TransportsPage() {
                       (transport.outsideAgency ? 'Outside agency' : '—')}
                   </td>
                   <td className="px-4 py-3 text-slate-600">{statusLabel(transport.status)}</td>
+                  {!isResident && (
+                    <td className="px-4 py-3 text-slate-600">
+                      {transport.status === 'pending_approval' && (
+                        <button
+                          type="button"
+                          onClick={() => handleApprove(transport._id)}
+                          disabled={approvingIds.has(transport._id)}
+                          className="rounded-md bg-emerald-600 px-3 py-1 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+                        >
+                          {approvingIds.has(transport._id) ? 'Approving…' : 'Approve'}
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
