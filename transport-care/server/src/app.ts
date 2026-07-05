@@ -6,6 +6,7 @@ import { facilityRouter } from './routes/facilityRoutes';
 import { staffRouter } from './routes/staffRoutes';
 import { residentRouter } from './routes/residentRoutes';
 import { transportRouter } from './routes/transportRoutes';
+import { notificationRouter } from './routes/notificationRoutes';
 
 /**
  * Builds the Express application. Kept separate from the HTTP listener so tests
@@ -26,6 +27,7 @@ export function createApp(): Express {
   app.use('/api/staff', staffRouter);
   app.use('/api/residents', residentRouter);
   app.use('/api/transports', transportRouter);
+  app.use('/api/notifications', notificationRouter);
 
   return app;
 }
