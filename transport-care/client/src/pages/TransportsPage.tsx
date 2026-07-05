@@ -7,6 +7,7 @@ import {
   createTransport,
   listTransports,
   listTransportTypes,
+  rejectTransport,
   type Transport,
   type TransportStatus,
   type TransportType,
@@ -91,6 +92,13 @@ export default function TransportsPage() {
   // Ids currently being approved, so the row's Approve button disables while the
   // request is in flight (and re-enables if the server rejects it).
   const [approvingIds, setApprovingIds] = useState<Set<string>>(new Set());
+
+  // Reject modal (transport-006): the id of the request being rejected (null when
+  // the modal is closed), the mandatory reason, an in-flight flag, and any error.
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectSubmitting, setRejectSubmitting] = useState(false);
+  const [rejectError, setRejectError] = useState('');
 
   // Load the option lists for the form's dropdowns. A resident only needs the
   // transport types — they book for themselves and cannot pick a driver, and the
@@ -221,6 +229,51 @@ export default function TransportsPage() {
         next.delete(id);
         return next;
       });
+    }
+  }
+
+  /** Opens the reject-reason modal for a pending request. */
+  function openRejectModal(id: string): void {
+    setRejectingId(id);
+    setRejectReason('');
+    setRejectError('');
+  }
+
+  /** Closes the reject modal without rejecting the request. */
+  function closeRejectModal(): void {
+    setRejectingId(null);
+    setRejectReason('');
+    setRejectError('');
+  }
+
+  /**
+   * Staff rejects a pending request with a mandatory reason (transport-006). The
+   * reason must be non-empty (mirrored on the server, which returns 400 otherwise);
+   * on success the server flips the status to 'rejected' and stores the reason, and
+   * the row updates in place so the reason is visible.
+   */
+  async function handleRejectSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!rejectingId) return;
+    const reason = rejectReason.trim();
+    if (!reason) {
+      setRejectError('Rejection reason is required');
+      return;
+    }
+    setRejectError('');
+    setRejectSubmitting(true);
+    try {
+      const updated = await rejectTransport(rejectingId, reason);
+      setTransports((prev) =>
+        prev.map((t) => (t._id === rejectingId ? { ...t, ...updated } : t)),
+      );
+      closeRejectModal();
+    } catch (err) {
+      setRejectError(
+        err instanceof Error ? err.message : 'Failed to reject transport request.',
+      );
+    } finally {
+      setRejectSubmitting(false);
     }
   }
 
@@ -629,18 +682,35 @@ export default function TransportsPage() {
                     {transport.assignedDriver?.name ??
                       (transport.outsideAgency ? 'Outside agency' : '—')}
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{statusLabel(transport.status)}</td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {statusLabel(transport.status)}
+                    {transport.status === 'rejected' && transport.rejectionReason && (
+                      <span className="mt-1 block text-xs text-red-600">
+                        Reason: {transport.rejectionReason}
+                      </span>
+                    )}
+                  </td>
                   {!isResident && (
                     <td className="px-4 py-3 text-slate-600">
                       {transport.status === 'pending_approval' && (
-                        <button
-                          type="button"
-                          onClick={() => handleApprove(transport._id)}
-                          disabled={approvingIds.has(transport._id)}
-                          className="rounded-md bg-emerald-600 px-3 py-1 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
-                        >
-                          {approvingIds.has(transport._id) ? 'Approving…' : 'Approve'}
-                        </button>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleApprove(transport._id)}
+                            disabled={approvingIds.has(transport._id)}
+                            className="rounded-md bg-emerald-600 px-3 py-1 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+                          >
+                            {approvingIds.has(transport._id) ? 'Approving…' : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openRejectModal(transport._id)}
+                            disabled={approvingIds.has(transport._id)}
+                            className="rounded-md bg-red-600 px-3 py-1 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-60"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       )}
                     </td>
                   )}
@@ -650,6 +720,64 @@ export default function TransportsPage() {
           </table>
         )}
       </div>
+
+      {/* Reject-reason modal (transport-006): a mandatory reason is entered here
+          before the pending request is rejected. */}
+      {rejectingId && (
+        <div className="fixed inset-0 z-10 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleRejectSubmit}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Reject transport request"
+            className="w-full max-w-md space-y-4 rounded-lg bg-white p-6 shadow-xl"
+          >
+            <h2 className="text-lg font-semibold text-slate-800">Reject Transport Request</h2>
+            <p className="text-sm text-slate-500">
+              Provide a reason for rejecting this request. The resident will see it.
+            </p>
+
+            <div>
+              <label htmlFor="rejectionReason" className="block text-sm font-medium text-slate-700">
+                Rejection Reason
+              </label>
+              <textarea
+                id="rejectionReason"
+                name="rejectionReason"
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                rows={3}
+                required
+                className={fieldClass}
+              />
+            </div>
+
+            {rejectError && (
+              <p role="alert" className="text-sm text-red-600">
+                {rejectError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeRejectModal}
+                disabled={rejectSubmitting}
+                className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={rejectSubmitting}
+                className="rounded-md bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-500 disabled:opacity-60"
+              >
+                {rejectSubmitting ? 'Rejecting…' : 'Reject Request'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

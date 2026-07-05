@@ -94,6 +94,7 @@ function toTransportResponse(transport: TransportDocument): Record<string, unkno
     status: transport.status,
     createdBy: transport.createdBy.toString(),
     approvedBy: transport.approvedBy?.toString(),
+    rejectionReason: transport.rejectionReason,
     createdAt: transport.createdAt,
     updatedAt: transport.updatedAt,
   };
@@ -416,6 +417,7 @@ function toTransportListEntry(transport: PopulatedLeanTransport): Record<string,
     status: transport.status,
     createdBy: String(transport.createdBy),
     approvedBy: transport.approvedBy ? String(transport.approvedBy) : undefined,
+    rejectionReason: transport.rejectionReason,
     createdAt: transport.createdAt,
     updatedAt: transport.updatedAt,
   };
@@ -579,6 +581,7 @@ function toTransportDetail(transport: PopulatedDetailTransport): Record<string, 
     status: transport.status,
     createdBy: refNameObject(transport.createdBy),
     approvedBy: refNameObject(transport.approvedBy),
+    rejectionReason: transport.rejectionReason,
     createdAt: transport.createdAt,
     updatedAt: transport.updatedAt,
   };
@@ -706,6 +709,63 @@ export async function approveTransport(req: Request, res: Response): Promise<Res
   }
 
   transport.approvedBy = new Types.ObjectId(userId);
+  await transport.save();
+
+  return res.status(200).json(toTransportResponse(transport));
+}
+
+/**
+ * PUT /api/transports/:id/reject
+ *
+ * Rejects a pending resident-created request (transport-006). The route's
+ * authorize guard admits only `admin` and `case_manager` — a resident cannot
+ * reject a request (403 in middleware). The lookup is facility-scoped from the
+ * authenticated token (never the request), so a request in another facility is
+ * invisible → 404; the global super_admin has no facilityId and cannot touch
+ * facility-internal data → 403.
+ *
+ * - `rejectionReason` is mandatory: a missing or blank value → 400
+ *   { error: 'Rejection reason is required' }.
+ * - Only a request currently in `pending_approval` may be rejected; rejecting a
+ *   request in any other status → 400 { error: 'Request is not pending approval' }.
+ * - On success the status becomes `rejected` and the trimmed reason is stored so
+ *   the resident can see why their request was declined; returns 200 with the
+ *   updated transport.
+ */
+export async function rejectTransport(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // A reason is mandatory — an empty string or missing field is rejected before
+  // any state change so the resident always learns why a request was declined.
+  const { rejectionReason } = req.body ?? {};
+  if (!isNonBlankString(rejectionReason)) {
+    return res.status(400).json({ error: 'Rejection reason is required' });
+  }
+
+  const facilityObjectId = new Types.ObjectId(facilityId);
+
+  // Facility scope — a request in another facility is invisible (no cross-facility leak).
+  const transport = await Transport.findOne({ _id: id, facilityId: facilityObjectId });
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Only a pending request may be rejected; any other status is a no-op → 400.
+  if (transport.status !== 'pending_approval') {
+    return res.status(400).json({ error: 'Request is not pending approval' });
+  }
+
+  transport.status = 'rejected';
+  transport.rejectionReason = rejectionReason.trim();
   await transport.save();
 
   return res.status(200).json(toTransportResponse(transport));

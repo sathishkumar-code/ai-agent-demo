@@ -77,6 +77,8 @@ export interface Transport {
   status: TransportStatus;
   createdBy: string;
   approvedBy?: string;
+  /** Why the request was rejected (transport-006); present only when rejected. */
+  rejectionReason?: string;
   createdAt: string;
   updatedAt: string;
   /**
@@ -166,6 +168,33 @@ export async function approveTransport(
 
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? 'Failed to approve transport request.');
+  }
+
+  return data;
+}
+
+/**
+ * PUT /api/transports/:id/reject — rejects a pending resident request
+ * (transport-006; admin or case_manager only). A non-empty `rejectionReason` is
+ * mandatory; the request becomes 'rejected' and the reason is stored so the
+ * resident can see why it was declined. Returns the updated transport. Surfaces
+ * the server's error message (e.g. the 400 for a missing reason or a request that
+ * is no longer pending) via ApiError.
+ */
+export async function rejectTransport(
+  id: string,
+  rejectionReason: string,
+): Promise<Transport> {
+  const res = await apiFetch(`/api/transports/${id}/reject`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rejectionReason }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to reject transport request.');
   }
 
   return data;

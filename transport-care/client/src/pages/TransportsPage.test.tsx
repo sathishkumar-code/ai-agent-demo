@@ -580,3 +580,165 @@ describe('TransportsPage approve (transport-005)', () => {
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
   });
 });
+
+/**
+ * Covers transport-006 step 6: a staff member sees a Reject button on a pending
+ * request, clicks it to open a reason modal, submits a reason, and the row's
+ * status changes to "Rejected" with the reason visible. Also covers the mandatory
+ * reason (empty submit is blocked) and that a resident sees no Reject action but
+ * does see the reason on a rejected request.
+ */
+describe('TransportsPage reject (transport-006)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'a1', name: 'Ada Admin', role: 'admin', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Physician Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('rejects a pending request via the reason modal and shows the reason', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    ]);
+    const rejectSpy = vi.spyOn(transportsApi, 'rejectTransport').mockResolvedValue(
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'rejected',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+        rejectionReason: 'No drivers available on that date',
+      }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('Pending Approval')).toBeInTheDocument();
+
+    // Clicking Reject opens the reason modal.
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Rejection Reason'), {
+      target: { value: 'No drivers available on that date' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Reject Request' }));
+
+    // The row flips to "Rejected", the reason is visible, and the modal closes.
+    await waitFor(() => expect(table.getByText('Rejected')).toBeInTheDocument());
+    expect(table.getByText(/No drivers available on that date/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+    expect(rejectSpy).toHaveBeenCalledWith('lt-pending', 'No drivers available on that date');
+  });
+
+  it('blocks submitting the modal with an empty reason', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    ]);
+    const rejectSpy = vi.spyOn(transportsApi, 'rejectTransport');
+
+    renderPage();
+
+    await screen.findByRole('table');
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    const dialogEl = screen.getByRole('dialog');
+    const dialog = within(dialogEl);
+    // Submit with a whitespace-only reason — the client blocks it and never calls
+    // the API. (fireEvent.submit bypasses the native required-field guard so the
+    // component's own validation is exercised.)
+    fireEvent.change(dialog.getByLabelText('Rejection Reason'), { target: { value: '   ' } });
+    fireEvent.submit(dialogEl);
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Rejection reason is required');
+    expect(rejectSpy).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a server error in the modal without changing the row', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    ]);
+    vi.spyOn(transportsApi, 'rejectTransport').mockRejectedValue(
+      new ApiError(400, 'Request is not pending approval'),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Rejection Reason'), {
+      target: { value: 'Too late' },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: 'Reject Request' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Request is not pending approval');
+    // The modal stays open and the row is unchanged.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(table.getByText('Pending Approval')).toBeInTheDocument();
+  });
+
+  it('shows the rejection reason to a resident and no Reject action', async () => {
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-rejected',
+        residentId: 'res1',
+        status: 'rejected',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+        rejectionReason: 'Appointment cancelled by clinic',
+      }),
+    ]);
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('Rejected')).toBeInTheDocument();
+    expect(table.getByText(/Appointment cancelled by clinic/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
+  });
+});

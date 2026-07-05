@@ -5,6 +5,7 @@ import {
   createTransport,
   getTransport,
   listTransports,
+  rejectTransport,
 } from '../controllers/transportController';
 
 /**
@@ -19,8 +20,9 @@ import {
  * only view their own, and a cross-facility/non-existent id is 404
  * (transport-004). PUT /:id/approve approves a pending resident request —
  * admin/case_manager only, becoming `scheduled` when a driver is assigned or
- * `approved` otherwise (transport-005). The controller applies the role-specific
- * rules.
+ * `approved` otherwise (transport-005). PUT /:id/reject rejects a pending resident
+ * request with a mandatory reason — admin/case_manager only, becoming `rejected`
+ * (transport-006). The controller applies the role-specific rules.
  */
 export const transportRouter: Router = Router();
 
@@ -30,3 +32,4 @@ transportRouter.get('/', authorize('admin', 'case_manager', 'resident'), listTra
 transportRouter.get('/:id', authorize('admin', 'case_manager', 'resident'), getTransport);
 transportRouter.post('/', authorize('admin', 'case_manager', 'resident'), createTransport);
 transportRouter.put('/:id/approve', authorize('admin', 'case_manager'), approveTransport);
+transportRouter.put('/:id/reject', authorize('admin', 'case_manager'), rejectTransport);

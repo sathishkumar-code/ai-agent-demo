@@ -58,6 +58,12 @@ export interface TransportAttributes {
   createdBy: Types.ObjectId;
   /** Who approved the request; set to the creator on staff auto-approval. */
   approvedBy?: Types.ObjectId;
+  /**
+   * Why a request was rejected (transport-006). Mandatory when a staff member
+   * rejects a pending request; absent otherwise. Visible to the resident in the
+   * transport detail so they know why their request was declined.
+   */
+  rejectionReason?: string;
 }
 
 export interface TransportDocument extends TransportAttributes, Document {
@@ -94,6 +100,7 @@ const transportSchema = new Schema<TransportDocument>(
     status: { type: String, enum: TRANSPORT_STATUSES, required: true },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    rejectionReason: { type: String, trim: true },
   },
   { timestamps: true, versionKey: false },
 );
