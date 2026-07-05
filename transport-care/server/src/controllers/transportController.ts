@@ -4,6 +4,7 @@ import {
   AMBULATORY_STATUSES,
   User,
   type AmbulatoryStatus,
+  type ResidentProfile,
 } from '../models/user';
 import { TransportType } from '../models/transportType';
 import {
@@ -484,4 +485,153 @@ export async function listTransports(req: Request, res: Response): Promise<Respo
     .lean()) as unknown as PopulatedLeanTransport[];
 
   return res.status(200).json(transports.map(toTransportListEntry));
+}
+
+/**
+ * A resident populated with their name and medical/lodging profile, via
+ * `.populate('residentId', 'name residentProfile')`. `passwordHash` is never
+ * selected, so it cannot leak.
+ */
+interface PopulatedResident {
+  _id: Types.ObjectId | string;
+  name: string;
+  residentProfile?: ResidentProfile;
+}
+
+/**
+ * Shapes a populated resident ref into the detail-API projection: the resident's
+ * name plus their profile fields (dob, room, admission date, medical needs,
+ * emergency contact). Returns null when the ref is absent/unpopulated.
+ */
+function residentDetailObject(ref: unknown): Record<string, unknown> | null {
+  if (
+    ref &&
+    typeof ref === 'object' &&
+    '_id' in (ref as Record<string, unknown>) &&
+    'name' in (ref as Record<string, unknown>)
+  ) {
+    const resident = ref as PopulatedResident;
+    const profile = resident.residentProfile;
+    return {
+      _id: String(resident._id),
+      name: resident.name,
+      dob: profile?.dob,
+      roomNumber: profile?.roomNumber,
+      admissionDate: profile?.admissionDate,
+      medicalNeeds: profile?.medicalNeeds,
+      emergencyContact: profile?.emergencyContact,
+    };
+  }
+  return null;
+}
+
+/**
+ * A lean transport with every reference populated: the resident with their
+ * profile, and the transport type, driver, creator, and approver each with their
+ * `{ _id, name }`. The base scalar fields keep their stored types.
+ */
+type PopulatedDetailTransport = Omit<
+  TransportAttributes,
+  'residentId' | 'transportTypeId' | 'assignedDriverId' | 'createdBy' | 'approvedBy'
+> & {
+  _id: Types.ObjectId;
+  residentId: unknown;
+  transportTypeId: unknown;
+  assignedDriverId?: unknown;
+  createdBy: unknown;
+  approvedBy?: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/**
+ * Shapes a fully populated transport into the detail-API projection. The scalar
+ * id fields are retained (`residentId`, `transportTypeId`, `assignedDriverId`)
+ * alongside the populated objects: `resident` (name + profile), `transportType`
+ * and `assignedDriver` (`{ _id, name }`, null when unassigned), and `createdBy`
+ * / `approvedBy` (`{ _id, name }`, approvedBy null until a request is approved).
+ */
+function toTransportDetail(transport: PopulatedDetailTransport): Record<string, unknown> {
+  const needs = transport.medicalNeeds;
+  return {
+    _id: String(transport._id),
+    facilityId: String(transport.facilityId),
+    residentId: refId(transport.residentId),
+    resident: residentDetailObject(transport.residentId),
+    transportTypeId: refId(transport.transportTypeId),
+    transportType: refNameObject(transport.transportTypeId),
+    date: transport.date,
+    time: transport.time,
+    pickupLocation: transport.pickupLocation,
+    dropoffLocation: transport.dropoffLocation,
+    returnNeeded: transport.returnNeeded,
+    returnTime: transport.returnTime,
+    assignedDriverId: refId(transport.assignedDriverId),
+    assignedDriver: refNameObject(transport.assignedDriverId),
+    outsideAgency: transport.outsideAgency,
+    medicalNeeds: {
+      wheelchair: needs.wheelchair,
+      oxygen: needs.oxygen,
+      ambulatoryStatus: needs.ambulatoryStatus,
+      specialInstructions: needs.specialInstructions,
+    },
+    notes: transport.notes,
+    status: transport.status,
+    createdBy: refNameObject(transport.createdBy),
+    approvedBy: refNameObject(transport.approvedBy),
+    createdAt: transport.createdAt,
+    updatedAt: transport.updatedAt,
+  };
+}
+
+/**
+ * GET /api/transports/:id
+ *
+ * Returns a single transport request with every reference populated (transport-004):
+ * the resident's name + profile, the transport type name, the assigned driver
+ * name, and the creator/approver names.
+ *
+ * The lookup is always facility-scoped from the authenticated token (never the
+ * request), so a request belonging to another facility is invisible → 404. The
+ * global super_admin has no facilityId and cannot read facility-internal data → 403.
+ * A `resident` may only view their own requests — the query is additionally scoped
+ * to their id, so another resident's (or a non-existent) request → 404.
+ *
+ * An id that is not a well-formed ObjectId is treated as not found → 404.
+ */
+export async function getTransport(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const isResident = req.user?.role === 'resident';
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Facility scope (no cross-facility leak) and, for a resident, own-request scope.
+  const filter: Record<string, unknown> = {
+    _id: id,
+    facilityId: new Types.ObjectId(facilityId),
+  };
+  if (isResident) {
+    filter.residentId = new Types.ObjectId(userId);
+  }
+
+  const transport = (await Transport.findOne(filter)
+    .populate('residentId', 'name residentProfile')
+    .populate('transportTypeId', 'name')
+    .populate('assignedDriverId', 'name')
+    .populate('createdBy', 'name')
+    .populate('approvedBy', 'name')
+    .lean()) as unknown as PopulatedDetailTransport | null;
+
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  return res.status(200).json(toTransportDetail(transport));
 }
