@@ -91,6 +91,25 @@ export interface Transport {
   assignedDriver?: PopulatedRef | null;
 }
 
+/**
+ * Fields an admin/case_manager may edit on a non-completed, non-cancelled request
+ * (transport-008). Every field is optional — only the supplied ones are changed;
+ * an empty `assignedDriverId` unassigns the driver.
+ */
+export interface TransportEditInput {
+  date?: string;
+  time?: string;
+  pickupLocation?: string;
+  dropoffLocation?: string;
+  returnNeeded?: boolean;
+  returnTime?: string;
+  transportTypeId?: string;
+  assignedDriverId?: string;
+  outsideAgency?: boolean;
+  medicalNeeds?: TransportMedicalNeeds;
+  notes?: string;
+}
+
 /** Optional filters for the transport list (mirrors the server's query params). */
 export interface TransportListFilters {
   status?: TransportStatus;
@@ -218,6 +237,33 @@ export async function cancelTransport(id: string): Promise<Transport> {
 
   if (!res.ok) {
     throw new ApiError(res.status, data.error ?? 'Failed to cancel transport request.');
+  }
+
+  return data;
+}
+
+/**
+ * PUT /api/transports/:id — edits a transport request (transport-008; admin or
+ * case_manager only). Only the supplied fields change (a partial update); the
+ * request must not be completed or cancelled. When a driver is assigned and the
+ * request was 'approved' the server auto-transitions it to 'scheduled'. Returns
+ * the updated transport. Surfaces the server's error message (e.g. the 400 for a
+ * completed/cancelled request or an invalid field) via ApiError.
+ */
+export async function updateTransport(
+  id: string,
+  input: TransportEditInput,
+): Promise<Transport> {
+  const res = await apiFetch(`/api/transports/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to update transport request.');
   }
 
   return data;

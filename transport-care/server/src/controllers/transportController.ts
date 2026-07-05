@@ -843,3 +843,209 @@ export async function cancelTransport(req: Request, res: Response): Promise<Resp
 
   return res.status(200).json(toTransportResponse(transport));
 }
+
+/**
+ * PUT /api/transports/:id
+ *
+ * Edits a transport request (transport-008). The route's authorize guard admits
+ * only `admin` and `case_manager` — a `resident` or `driver` cannot edit a
+ * request (403 in middleware). The lookup is facility-scoped from the
+ * authenticated token (never the request), so a request in another facility is
+ * invisible → 404; the global super_admin has no facilityId and cannot touch
+ * facility-internal data → 403.
+ *
+ * Only a request that is neither `completed` nor `cancelled` may be edited;
+ * editing one in either terminal state → 400
+ * { error: 'Cannot edit completed or cancelled requests' }.
+ *
+ * The editable fields are `date`, `time`, `pickupLocation`, `dropoffLocation`,
+ * `returnNeeded`, `returnTime`, `transportTypeId`, `assignedDriverId`,
+ * `outsideAgency`, `medicalNeeds`, and `notes`. Every field is optional — only the
+ * supplied ones change (a partial update) — and each is validated exactly as on
+ * create:
+ * - a changed `date`/`time` must still resolve to a moment in the future
+ *   (advance-booking only — DECISIONS.md) → 400 otherwise;
+ * - `transportTypeId` must be an active type of this facility → 404 otherwise;
+ * - `assignedDriverId`, when non-empty, must be an active, available in-house
+ *   driver of this facility (hard constraint) → 400 otherwise; an empty value
+ *   (null/'') unassigns the driver;
+ * - `medicalNeeds`, when supplied, is fully validated.
+ *
+ * When a driver is assigned by this edit and the request was `approved`, it
+ * auto-transitions to `scheduled` (Notes). Returns 200 with the updated transport.
+ */
+export async function updateTransport(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  const facilityObjectId = new Types.ObjectId(facilityId);
+
+  // Facility scope — a request in another facility is invisible (no cross-facility leak).
+  const transport = await Transport.findOne({ _id: id, facilityId: facilityObjectId });
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Terminal requests are frozen — a completed or cancelled trip cannot be edited.
+  if (transport.status === 'completed' || transport.status === 'cancelled') {
+    return res.status(400).json({ error: 'Cannot edit completed or cancelled requests' });
+  }
+
+  const {
+    date,
+    time,
+    pickupLocation,
+    dropoffLocation,
+    returnNeeded,
+    returnTime,
+    transportTypeId,
+    assignedDriverId,
+    outsideAgency,
+    medicalNeeds,
+    notes,
+  } = req.body ?? {};
+
+  // Validate every supplied scalar first; nothing is mutated until all checks pass.
+  if (date !== undefined && !isNonBlankString(date)) {
+    return res.status(400).json({ error: 'date is required' });
+  }
+  if (time !== undefined && !isTimeString(time)) {
+    return res.status(400).json({ error: 'time must be a HH:MM value' });
+  }
+  if (pickupLocation !== undefined && !isNonBlankString(pickupLocation)) {
+    return res.status(400).json({ error: 'pickupLocation is required' });
+  }
+  if (dropoffLocation !== undefined && !isNonBlankString(dropoffLocation)) {
+    return res.status(400).json({ error: 'dropoffLocation is required' });
+  }
+  if (returnNeeded !== undefined && typeof returnNeeded !== 'boolean') {
+    return res.status(400).json({ error: 'returnNeeded must be a boolean' });
+  }
+  if (
+    returnTime !== undefined &&
+    returnTime !== null &&
+    returnTime !== '' &&
+    !isTimeString(returnTime)
+  ) {
+    return res.status(400).json({ error: 'returnTime must be a HH:MM value' });
+  }
+  if (outsideAgency !== undefined && typeof outsideAgency !== 'boolean') {
+    return res.status(400).json({ error: 'outsideAgency must be a boolean' });
+  }
+  if (notes !== undefined && typeof notes !== 'string') {
+    return res.status(400).json({ error: 'notes must be a string' });
+  }
+
+  // A changed date or time must still resolve to a future moment. The effective
+  // instant uses the supplied value where given, otherwise the stored one.
+  if (date !== undefined || time !== undefined) {
+    const effectiveDate = (date !== undefined ? date : transport.date).trim();
+    const effectiveTime = (time !== undefined ? time : transport.time).trim();
+    const scheduledAt = new Date(`${effectiveDate}T${effectiveTime}:00`);
+    if (Number.isNaN(scheduledAt.getTime())) {
+      return res.status(400).json({ error: 'date and time must form a valid date' });
+    }
+    if (scheduledAt.getTime() <= Date.now()) {
+      return res.status(400).json({ error: 'Transport date must be in the future' });
+    }
+  }
+
+  // Transport type: when changed, it must be an active type of this facility.
+  if (transportTypeId !== undefined) {
+    if (!isValidObjectId(transportTypeId)) {
+      return res.status(400).json({ error: 'transportTypeId is required' });
+    }
+    const transportType = await TransportType.findOne({
+      _id: transportTypeId,
+      facilityId: facilityObjectId,
+      status: 'active',
+    });
+    if (!transportType) {
+      return res.status(404).json({ error: 'Transport type not found' });
+    }
+    transport.transportTypeId = transportType._id as Types.ObjectId;
+  }
+
+  // Driver: a non-empty value must be an active, available in-house driver of this
+  // facility; an empty value (null/'') unassigns. Track whether a driver becomes
+  // assigned so an approved request can auto-transition to scheduled below.
+  let driverAssignedNow = false;
+  if (assignedDriverId !== undefined) {
+    if (assignedDriverId === null || assignedDriverId === '') {
+      transport.assignedDriverId = undefined;
+    } else if (!isValidObjectId(assignedDriverId)) {
+      return res.status(400).json({ error: 'assignedDriverId is invalid' });
+    } else {
+      const driver = await User.findOne({
+        _id: assignedDriverId,
+        facilityId: facilityObjectId,
+        role: 'driver',
+        status: 'active',
+        'driverProfile.isAvailable': true,
+      });
+      if (!driver) {
+        return res.status(400).json({ error: 'Assigned driver is not available' });
+      }
+      transport.assignedDriverId = driver._id as Types.ObjectId;
+      driverAssignedNow = true;
+    }
+  }
+
+  // Medical needs: fully validated when supplied.
+  if (medicalNeeds !== undefined) {
+    const built = buildMedicalNeeds(medicalNeeds);
+    if ('error' in built) {
+      return res.status(400).json({ error: built.error });
+    }
+    transport.medicalNeeds = built.needs;
+  }
+
+  // Apply the remaining scalar edits.
+  if (date !== undefined) {
+    transport.date = date.trim();
+  }
+  if (time !== undefined) {
+    transport.time = time.trim();
+  }
+  if (pickupLocation !== undefined) {
+    transport.pickupLocation = pickupLocation.trim();
+  }
+  if (dropoffLocation !== undefined) {
+    transport.dropoffLocation = dropoffLocation.trim();
+  }
+  if (outsideAgency !== undefined) {
+    transport.outsideAgency = outsideAgency;
+  }
+  if (notes !== undefined) {
+    transport.notes = notes.trim();
+  }
+
+  // Return trip: applying returnNeeded first, then reconcile the return time — a
+  // trip with no return carries no return time; otherwise a supplied time is set
+  // (an empty value clears it) and an unspecified one is left untouched.
+  if (returnNeeded !== undefined) {
+    transport.returnNeeded = returnNeeded;
+  }
+  if (!transport.returnNeeded) {
+    transport.returnTime = undefined;
+  } else if (returnTime !== undefined) {
+    transport.returnTime = isTimeString(returnTime) ? returnTime.trim() : undefined;
+  }
+
+  // A driver assigned by this edit promotes an approved request to scheduled (Notes).
+  if (driverAssignedNow && transport.status === 'approved') {
+    transport.status = 'scheduled';
+  }
+
+  await transport.save();
+
+  return res.status(200).json(toTransportResponse(transport));
+}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { getStoredUser } from '../lib/auth';
-import { listResidents, type Resident } from '../lib/residents';
+import { listResidents, type AmbulatoryStatus, type Resident } from '../lib/residents';
 import { listAvailableDrivers, type StaffMember } from '../lib/staff';
 import {
   approveTransport,
@@ -9,11 +9,34 @@ import {
   listTransports,
   listTransportTypes,
   rejectTransport,
+  updateTransport,
   type Transport,
+  type TransportEditInput,
   type TransportStatus,
   type TransportType,
 } from '../lib/transports';
 import LogoutButton from '../components/LogoutButton';
+
+/**
+ * The editable fields of a transport request (transport-008), held while the edit
+ * modal is open. Medical needs are flattened for the form controls.
+ */
+interface EditFormState {
+  transportTypeId: string;
+  date: string;
+  time: string;
+  pickupLocation: string;
+  dropoffLocation: string;
+  returnNeeded: boolean;
+  returnTime: string;
+  outsideAgency: boolean;
+  assignedDriverId: string;
+  notes: string;
+  wheelchair: boolean;
+  oxygen: boolean;
+  ambulatoryStatus: AmbulatoryStatus;
+  specialInstructions: string;
+}
 
 /** The transport statuses selectable in the list filter, with display labels. */
 const STATUS_FILTER_OPTIONS: { value: TransportStatus; label: string }[] = [
@@ -43,6 +66,19 @@ function statusLabel(status: Transport['status']): string {
 function canCancel(status: TransportStatus, isResident: boolean): boolean {
   if (isResident) {
     return status === 'pending_approval' || status === 'approved';
+  }
+  return status !== 'completed' && status !== 'cancelled';
+}
+
+/**
+ * Whether the given request may be edited by the current user (transport-008),
+ * mirroring the server's rules so the Edit action only shows when it would
+ * succeed. Only staff (admin/case_manager) may edit, and only a request that is
+ * not already completed or cancelled.
+ */
+function canEdit(status: TransportStatus, isResident: boolean): boolean {
+  if (isResident) {
+    return false;
   }
   return status !== 'completed' && status !== 'cancelled';
 }
@@ -120,6 +156,14 @@ export default function TransportsPage() {
   // form is closed, which is the usual state when cancelling a listed request).
   const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set());
   const [cancelError, setCancelError] = useState('');
+
+  // Edit modal (transport-008): the id of the request being edited (null when the
+  // modal is closed), the flattened editable fields, an in-flight flag, and any
+  // error. Only staff may edit, and only a non-completed/non-cancelled request.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState<EditFormState | null>(null);
+  const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState('');
 
   // Load the option lists for the form's dropdowns. A resident only needs the
   // transport types — they book for themselves and cannot pick a driver, and the
@@ -323,6 +367,98 @@ export default function TransportsPage() {
         next.delete(id);
         return next;
       });
+    }
+  }
+
+  /** Opens the edit modal pre-filled with the request's current values. */
+  function openEditModal(transport: Transport): void {
+    setEditingId(transport._id);
+    setEditForm({
+      transportTypeId: transport.transportTypeId,
+      date: transport.date,
+      time: transport.time,
+      pickupLocation: transport.pickupLocation,
+      dropoffLocation: transport.dropoffLocation,
+      returnNeeded: transport.returnNeeded,
+      returnTime: transport.returnTime ?? '',
+      outsideAgency: transport.outsideAgency,
+      assignedDriverId: transport.assignedDriverId ?? '',
+      notes: transport.notes ?? '',
+      wheelchair: transport.medicalNeeds.wheelchair,
+      oxygen: transport.medicalNeeds.oxygen,
+      ambulatoryStatus: transport.medicalNeeds.ambulatoryStatus,
+      specialInstructions: transport.medicalNeeds.specialInstructions,
+    });
+    setEditError('');
+  }
+
+  /** Closes the edit modal without saving. */
+  function closeEditModal(): void {
+    setEditingId(null);
+    setEditForm(null);
+    setEditError('');
+  }
+
+  /** Updates a single field of the open edit form. */
+  function updateEditField<K extends keyof EditFormState>(key: K, value: EditFormState[K]): void {
+    setEditForm((prev) => (prev ? { ...prev, [key]: value } : prev));
+  }
+
+  /**
+   * Saves the edited request (transport-008; staff only). Sends the editable
+   * fields as a partial update; an outside-agency or unassigned selection clears
+   * the driver. On success the server returns the updated request (auto-promoting an
+   * approved request to 'scheduled' when a driver is assigned), and the row updates
+   * in place — the populated type/driver names are recomputed from the loaded option
+   * lists so the display stays in sync. A rejection surfaces the server's message.
+   */
+  async function handleEditSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!editingId || !editForm) return;
+    setEditError('');
+    setEditSubmitting(true);
+    try {
+      const payload: TransportEditInput = {
+        transportTypeId: editForm.transportTypeId,
+        date: editForm.date,
+        time: editForm.time,
+        pickupLocation: editForm.pickupLocation,
+        dropoffLocation: editForm.dropoffLocation,
+        returnNeeded: editForm.returnNeeded,
+        returnTime: editForm.returnNeeded && editForm.returnTime ? editForm.returnTime : undefined,
+        outsideAgency: editForm.outsideAgency,
+        assignedDriverId:
+          editForm.outsideAgency || !editForm.assignedDriverId ? '' : editForm.assignedDriverId,
+        medicalNeeds: {
+          wheelchair: editForm.wheelchair,
+          oxygen: editForm.oxygen,
+          ambulatoryStatus: editForm.ambulatoryStatus,
+          specialInstructions: editForm.specialInstructions,
+        },
+        notes: editForm.notes,
+      };
+      const updated = await updateTransport(editingId, payload);
+      const typeRef = transportTypes.find((t) => t._id === updated.transportTypeId);
+      const driverRef = drivers.find((d) => d._id === updated.assignedDriverId);
+      setTransports((prev) =>
+        prev.map((t) =>
+          t._id === editingId
+            ? {
+                ...t,
+                ...updated,
+                transportType: typeRef
+                  ? { _id: typeRef._id, name: typeRef.name }
+                  : t.transportType,
+                assignedDriver: driverRef ? { _id: driverRef._id, name: driverRef.name } : null,
+              }
+            : t,
+        ),
+      );
+      closeEditModal();
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to update transport request.');
+    } finally {
+      setEditSubmitting(false);
     }
   }
 
@@ -767,6 +903,15 @@ export default function TransportsPage() {
                           </button>
                         </>
                       )}
+                      {canEdit(transport.status, isResident) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(transport)}
+                          className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          Edit
+                        </button>
+                      )}
                       {canCancel(transport.status, isResident) && (
                         <button
                           type="button"
@@ -838,6 +983,250 @@ export default function TransportsPage() {
                 className="rounded-md bg-red-600 px-4 py-2 font-medium text-white hover:bg-red-500 disabled:opacity-60"
               >
                 {rejectSubmitting ? 'Rejecting…' : 'Reject Request'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit modal (transport-008): staff change the editable fields of a
+          non-completed/non-cancelled request. */}
+      {editingId && editForm && (
+        <div className="fixed inset-0 z-10 flex items-center justify-center bg-slate-900/50 p-4">
+          <form
+            onSubmit={handleEditSubmit}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit transport request"
+            className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-lg bg-white p-6 shadow-xl"
+          >
+            <h2 className="text-lg font-semibold text-slate-800">Edit Transport Request</h2>
+
+            <div>
+              <label htmlFor="edit-transportTypeId" className="block text-sm font-medium text-slate-700">
+                Transport Type
+              </label>
+              <select
+                id="edit-transportTypeId"
+                value={editForm.transportTypeId}
+                onChange={(e) => updateEditField('transportTypeId', e.target.value)}
+                className={fieldClass}
+                required
+              >
+                <option value="">Select a type…</option>
+                {transportTypes.map((t) => (
+                  <option key={t._id} value={t._id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex gap-4">
+              <div className="flex-1">
+                <label htmlFor="edit-date" className="block text-sm font-medium text-slate-700">
+                  Date
+                </label>
+                <input
+                  id="edit-date"
+                  type="date"
+                  value={editForm.date}
+                  onChange={(e) => updateEditField('date', e.target.value)}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+              <div className="flex-1">
+                <label htmlFor="edit-time" className="block text-sm font-medium text-slate-700">
+                  Time
+                </label>
+                <input
+                  id="edit-time"
+                  type="time"
+                  value={editForm.time}
+                  onChange={(e) => updateEditField('time', e.target.value)}
+                  className={fieldClass}
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="edit-pickupLocation" className="block text-sm font-medium text-slate-700">
+                Pickup Location
+              </label>
+              <input
+                id="edit-pickupLocation"
+                type="text"
+                value={editForm.pickupLocation}
+                onChange={(e) => updateEditField('pickupLocation', e.target.value)}
+                className={fieldClass}
+                required
+              />
+            </div>
+
+            <div>
+              <label htmlFor="edit-dropoffLocation" className="block text-sm font-medium text-slate-700">
+                Dropoff Location
+              </label>
+              <input
+                id="edit-dropoffLocation"
+                type="text"
+                value={editForm.dropoffLocation}
+                onChange={(e) => updateEditField('dropoffLocation', e.target.value)}
+                className={fieldClass}
+                required
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                aria-label="Return needed"
+                checked={editForm.returnNeeded}
+                onChange={(e) => updateEditField('returnNeeded', e.target.checked)}
+              />
+              Return trip needed
+            </label>
+
+            {editForm.returnNeeded && (
+              <div>
+                <label htmlFor="edit-returnTime" className="block text-sm font-medium text-slate-700">
+                  Return Time
+                </label>
+                <input
+                  id="edit-returnTime"
+                  type="time"
+                  value={editForm.returnTime}
+                  onChange={(e) => updateEditField('returnTime', e.target.value)}
+                  className={fieldClass}
+                />
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                aria-label="Outside agency"
+                checked={editForm.outsideAgency}
+                onChange={(e) => updateEditField('outsideAgency', e.target.checked)}
+              />
+              Handled by outside agency
+            </label>
+
+            {!editForm.outsideAgency && (
+              <div>
+                <label htmlFor="edit-assignedDriverId" className="block text-sm font-medium text-slate-700">
+                  Driver
+                </label>
+                <select
+                  id="edit-assignedDriverId"
+                  value={editForm.assignedDriverId}
+                  onChange={(e) => updateEditField('assignedDriverId', e.target.value)}
+                  className={fieldClass}
+                >
+                  <option value="">Unassigned</option>
+                  {drivers.map((d) => (
+                    <option key={d._id} value={d._id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <fieldset className="space-y-3 rounded-md border border-slate-200 p-4">
+              <legend className="px-1 text-sm font-semibold text-slate-700">Medical Needs</legend>
+
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  aria-label="Wheelchair"
+                  checked={editForm.wheelchair}
+                  onChange={(e) => updateEditField('wheelchair', e.target.checked)}
+                />
+                Wheelchair
+              </label>
+
+              <label className="flex items-center gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  aria-label="Oxygen"
+                  checked={editForm.oxygen}
+                  onChange={(e) => updateEditField('oxygen', e.target.checked)}
+                />
+                Oxygen
+              </label>
+
+              <div>
+                <label htmlFor="edit-ambulatoryStatus" className="block text-sm font-medium text-slate-700">
+                  Ambulatory Status
+                </label>
+                <select
+                  id="edit-ambulatoryStatus"
+                  value={editForm.ambulatoryStatus}
+                  onChange={(e) =>
+                    updateEditField('ambulatoryStatus', e.target.value as AmbulatoryStatus)
+                  }
+                  className={fieldClass}
+                >
+                  <option value="ambulatory">Ambulatory</option>
+                  <option value="non_ambulatory">Non-ambulatory</option>
+                  <option value="limited_mobility">Limited mobility</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-specialInstructions"
+                  className="block text-sm font-medium text-slate-700"
+                >
+                  Special Instructions
+                </label>
+                <input
+                  id="edit-specialInstructions"
+                  type="text"
+                  value={editForm.specialInstructions}
+                  onChange={(e) => updateEditField('specialInstructions', e.target.value)}
+                  className={fieldClass}
+                />
+              </div>
+            </fieldset>
+
+            <div>
+              <label htmlFor="edit-notes" className="block text-sm font-medium text-slate-700">
+                Notes
+              </label>
+              <input
+                id="edit-notes"
+                type="text"
+                value={editForm.notes}
+                onChange={(e) => updateEditField('notes', e.target.value)}
+                className={fieldClass}
+              />
+            </div>
+
+            {editError && (
+              <p role="alert" className="text-sm text-red-600">
+                {editError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeEditModal}
+                disabled={editSubmitting}
+                className="rounded-md border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={editSubmitting}
+                className="rounded-md bg-slate-800 px-4 py-2 font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+              >
+                {editSubmitting ? 'Saving…' : 'Save Changes'}
               </button>
             </div>
           </form>

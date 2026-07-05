@@ -7,6 +7,7 @@ import {
   getTransport,
   listTransports,
   rejectTransport,
+  updateTransport,
 } from '../controllers/transportController';
 
 /**
@@ -25,8 +26,10 @@ import {
  * request with a mandatory reason — admin/case_manager only, becoming `rejected`
  * (transport-006). PUT /:id/cancel cancels a request — admin/case_manager may
  * cancel any non-completed, non-cancelled request, while a resident may cancel only
- * their own pending/approved requests, becoming `cancelled` (transport-007). The
- * controller applies the role-specific rules.
+ * their own pending/approved requests, becoming `cancelled` (transport-007). PUT
+ * /:id edits an editable (non-completed, non-cancelled) request — admin/case_manager
+ * only, with a driver assignment auto-transitioning an `approved` request to
+ * `scheduled` (transport-008). The controller applies the role-specific rules.
  */
 export const transportRouter: Router = Router();
 
@@ -38,3 +41,4 @@ transportRouter.post('/', authorize('admin', 'case_manager', 'resident'), create
 transportRouter.put('/:id/approve', authorize('admin', 'case_manager'), approveTransport);
 transportRouter.put('/:id/reject', authorize('admin', 'case_manager'), rejectTransport);
 transportRouter.put('/:id/cancel', authorize('admin', 'case_manager', 'resident'), cancelTransport);
+transportRouter.put('/:id', authorize('admin', 'case_manager'), updateTransport);

@@ -884,3 +884,130 @@ describe('TransportsPage cancel (transport-007)', () => {
     expect(table.getByText('Scheduled')).toBeInTheDocument();
   });
 });
+
+/**
+ * Covers transport-008 step 6: a staff member sees an Edit button on an editable
+ * (non-completed/non-cancelled) request, opens the edit modal pre-filled with the
+ * current values, changes fields, submits, and the row reflects the changes. Also
+ * covers that a resident sees no Edit action and that a server error surfaces in
+ * the modal without changing the row.
+ */
+describe('TransportsPage edit (transport-008)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'a1', name: 'Ada Admin', role: 'admin', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Physician Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('edits a request via the modal and reflects the changes in the row', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-sched', status: 'scheduled' }),
+    ]);
+    const updateSpy = vi.spyOn(transportsApi, 'updateTransport').mockResolvedValue(
+      makeCreatedTransport({
+        _id: 'lt-sched',
+        status: 'scheduled',
+        dropoffLocation: 'New Clinic',
+        date: '2026-07-15',
+      }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('Dr. Smith Office')).toBeInTheDocument();
+
+    // Open the edit modal — it is pre-filled with the current values.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialogEl = screen.getByRole('dialog');
+    const dialog = within(dialogEl);
+    expect(dialog.getByLabelText('Dropoff Location')).toHaveValue('Dr. Smith Office');
+
+    // Change the dropoff and date, then save.
+    fireEvent.change(dialog.getByLabelText('Dropoff Location'), {
+      target: { value: 'New Clinic' },
+    });
+    fireEvent.change(dialog.getByLabelText('Date'), { target: { value: '2026-07-15' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }));
+
+    // The row reflects the new dropoff and the modal closes.
+    await waitFor(() => expect(table.getByText('New Clinic')).toBeInTheDocument());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      'lt-sched',
+      expect.objectContaining({ dropoffLocation: 'New Clinic', date: '2026-07-15' }),
+    );
+  });
+
+  it('does not show an Edit action to a resident', async () => {
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-sched', residentId: 'res1', status: 'scheduled' }),
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Physician Visit');
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
+  it('does not show an Edit action on a completed request', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-done', status: 'completed' }),
+    ]);
+
+    renderPage();
+
+    await screen.findByText('Physician Visit');
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
+  it('surfaces a server error in the modal without changing the row', async () => {
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-sched', status: 'scheduled' }),
+    ]);
+    vi.spyOn(transportsApi, 'updateTransport').mockRejectedValue(
+      new ApiError(400, 'Transport date must be in the future'),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText('Date'), { target: { value: '2020-01-01' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }));
+
+    expect(await dialog.findByRole('alert')).toHaveTextContent(
+      'Transport date must be in the future',
+    );
+    // The modal stays open and the row is unchanged.
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(table.getByText('Dr. Smith Office')).toBeInTheDocument();
+  });
+});
