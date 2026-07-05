@@ -11,6 +11,8 @@ export interface AuthUser {
   name: string;
   role: UserRole;
   facilityId: string | null;
+  /** Facility display name for the app-shell header (layout-001). Null/absent for super_admin. */
+  facilityName?: string | null;
 }
 
 export interface LoginResponse {

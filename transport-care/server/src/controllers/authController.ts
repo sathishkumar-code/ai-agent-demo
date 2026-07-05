@@ -59,11 +59,15 @@ export async function login(req: Request, res: Response): Promise<Response> {
 
   // Facility-scoped users are blocked when their facility is deactivated
   // (facility-003). super_admin has no facilityId, so this check is skipped.
+  // The facility name is surfaced to the client for the app-shell header
+  // (layout-001); super_admin has no facility, so it stays null.
+  let facilityName: string | null = null;
   if (user.facilityId) {
-    const facility = await Facility.findById(user.facilityId).select('status');
+    const facility = await Facility.findById(user.facilityId).select('status name');
     if (!facility || facility.status !== 'active') {
       return res.status(403).json({ error: 'Facility is deactivated' });
     }
+    facilityName = facility.name;
   }
 
   const payload: TokenPayload = {
@@ -83,6 +87,7 @@ export async function login(req: Request, res: Response): Promise<Response> {
       name: user.name,
       role: user.role,
       facilityId: payload.facilityId,
+      facilityName,
     },
   });
 }

@@ -50,7 +50,9 @@ describe('LogoutButton', () => {
     // Starts on the protected dashboard.
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    // The AppShell renders a Log out control in both the desktop sidebar and the
+    // mobile bottom nav (both are in the DOM under jsdom); either logs out.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Log out' })[0]);
 
     // Step 3: redirected to the login page.
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument();
@@ -76,7 +78,7 @@ describe('LogoutButton', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Log out' })[0]);
     await screen.findByRole('button', { name: 'Sign in' });
     unmount();
 

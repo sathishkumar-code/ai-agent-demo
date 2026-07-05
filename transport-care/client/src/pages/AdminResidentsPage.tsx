@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { getStoredUser } from '../lib/auth';
 import {
   createResident,
   listResidents,
@@ -7,7 +6,6 @@ import {
   type AmbulatoryStatus,
   type Resident,
 } from '../lib/residents';
-import LogoutButton from '../components/LogoutButton';
 
 /** Human-readable labels for the ambulatory-status options. */
 const AMBULATORY_LABELS: Record<AmbulatoryStatus, string> = {
@@ -38,7 +36,6 @@ function formatAdmissionDate(value: string): string {
  * POST /api/residents. A newly added resident appears in the roster on submit.
  */
 export default function AdminResidentsPage() {
-  const user = getStoredUser();
   const [residents, setResidents] = useState<Resident[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'active' | 'inactive' | ''>('');
@@ -181,14 +178,8 @@ export default function AdminResidentsPage() {
     'mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-slate-900 focus:border-slate-500 focus:outline-none';
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
-      <div className="flex items-start justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">Residents</h1>
-        <LogoutButton />
-      </div>
-      <p className="mt-2 text-slate-500">
-        Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
-      </p>
+    <div className="p-8">
+      <h1 className="text-2xl font-bold text-slate-800">Residents</h1>
 
       <div className="mt-6 flex flex-wrap items-center gap-4">
         <button

@@ -1,13 +1,16 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
+import { type ReactNode } from 'react';
 import LoginPage from './pages/LoginPage';
 import FacilitiesPage from './pages/FacilitiesPage';
 import DashboardPage from './pages/DashboardPage';
 import AdminResidentsPage from './pages/AdminResidentsPage';
 import StaffPage from './pages/StaffPage';
 import TransportsPage from './pages/TransportsPage';
+import SettingsPage from './pages/SettingsPage';
 import ProtectedRoute from './components/ProtectedRoute';
+import AppShell from './components/AppShell';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { defaultRouteForRole } from './lib/auth';
+import { defaultRouteForRole, type UserRole } from './lib/auth';
 
 /**
  * Index route: sends authenticated users to their role's default page and
@@ -16,6 +19,19 @@ import { defaultRouteForRole } from './lib/auth';
 function RootRedirect() {
   const { user } = useAuth();
   return <Navigate to={user ? defaultRouteForRole(user.role) : '/login'} replace />;
+}
+
+/**
+ * Wraps a page in the role guard and the shared responsive app shell
+ * (layout-001), so every authenticated route gets the same sidebar / bottom-nav
+ * and header chrome. Login stays outside the shell.
+ */
+function Protected({ roles, children }: { roles: UserRole[]; children: ReactNode }) {
+  return (
+    <ProtectedRoute roles={roles}>
+      <AppShell>{children}</AppShell>
+    </ProtectedRoute>
+  );
 }
 
 /**
@@ -31,41 +47,49 @@ export default function App() {
         <Route
           path="/facilities"
           element={
-            <ProtectedRoute roles={['super_admin']}>
+            <Protected roles={['super_admin']}>
               <FacilitiesPage />
-            </ProtectedRoute>
+            </Protected>
           }
         />
         <Route
           path="/dashboard"
           element={
-            <ProtectedRoute roles={['admin', 'case_manager', 'driver', 'resident']}>
+            <Protected roles={['admin', 'case_manager', 'driver', 'resident']}>
               <DashboardPage />
-            </ProtectedRoute>
+            </Protected>
           }
         />
         <Route
           path="/admin/residents"
           element={
-            <ProtectedRoute roles={['admin']}>
+            <Protected roles={['admin']}>
               <AdminResidentsPage />
-            </ProtectedRoute>
+            </Protected>
           }
         />
         <Route
           path="/admin/staff"
           element={
-            <ProtectedRoute roles={['admin']}>
+            <Protected roles={['admin']}>
               <StaffPage />
-            </ProtectedRoute>
+            </Protected>
+          }
+        />
+        <Route
+          path="/admin/settings"
+          element={
+            <Protected roles={['admin']}>
+              <SettingsPage />
+            </Protected>
           }
         />
         <Route
           path="/transports"
           element={
-            <ProtectedRoute roles={['admin', 'case_manager', 'resident']}>
+            <Protected roles={['admin', 'case_manager', 'resident']}>
               <TransportsPage />
-            </ProtectedRoute>
+            </Protected>
           }
         />
         <Route path="*" element={<Navigate to="/" replace />} />

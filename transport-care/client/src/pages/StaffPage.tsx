@@ -8,7 +8,6 @@ import {
   type StaffMember,
   type StaffRole,
 } from '../lib/staff';
-import LogoutButton from '../components/LogoutButton';
 
 /** Human-readable labels for the roles an admin can create. */
 const ROLE_LABELS: Record<StaffRole, string> = {
@@ -155,14 +154,8 @@ export default function StaffPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
-      <div className="flex items-start justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">Staff Management</h1>
-        <LogoutButton />
-      </div>
-      <p className="mt-2 text-slate-500">
-        Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
-      </p>
+    <div className="p-8">
+      <h1 className="text-2xl font-bold text-slate-800">Staff Management</h1>
 
       <div className="mt-6 flex flex-wrap items-center gap-4">
         <button

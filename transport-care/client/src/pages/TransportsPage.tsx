@@ -16,7 +16,6 @@ import {
   type TransportStatus,
   type TransportType,
 } from '../lib/transports';
-import LogoutButton from '../components/LogoutButton';
 
 /**
  * The editable fields of a transport request (transport-008), held while the edit
@@ -489,16 +488,10 @@ export default function TransportsPage() {
     residentsById.get(id)?.name ?? (isResident ? user?.name ?? id : id);
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
-      <div className="flex items-start justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">
-          {isResident ? 'My Transports' : 'Transports'}
-        </h1>
-        <LogoutButton />
-      </div>
-      <p className="mt-2 text-slate-500">
-        Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
-      </p>
+    <div className="p-8">
+      <h1 className="text-2xl font-bold text-slate-800">
+        {isResident ? 'My Transports' : 'Transports'}
+      </h1>
 
       <div className="mt-6">
         <button

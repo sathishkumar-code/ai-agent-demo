@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { getStoredUser } from '../lib/auth';
 import {
   createFacility,
   createFacilityAdmin,
@@ -7,7 +6,6 @@ import {
   updateFacility,
   type Facility,
 } from '../lib/facilities';
-import LogoutButton from '../components/LogoutButton';
 
 /**
  * Super_admin landing page. Renders a searchable table of facilities (name,
@@ -17,7 +15,6 @@ import LogoutButton from '../components/LogoutButton';
  * box re-queries the server with a `?search=` filter (name, case-insensitive).
  */
 export default function FacilitiesPage() {
-  const user = getStoredUser();
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [search, setSearch] = useState('');
   const [showForm, setShowForm] = useState(false);
@@ -151,14 +148,8 @@ export default function FacilitiesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 p-8">
-      <div className="flex items-start justify-between">
-        <h1 className="text-2xl font-bold text-slate-800">Facilities</h1>
-        <LogoutButton />
-      </div>
-      <p className="mt-2 text-slate-500">
-        Signed in as {user?.name ?? 'unknown'} ({user?.role ?? 'unknown'}).
-      </p>
+    <div className="p-8">
+      <h1 className="text-2xl font-bold text-slate-800">Facilities</h1>
 
       <div className="mt-6 flex items-center gap-4">
         <button
