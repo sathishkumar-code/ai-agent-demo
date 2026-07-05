@@ -742,3 +742,145 @@ describe('TransportsPage reject (transport-006)', () => {
     expect(screen.queryByRole('button', { name: 'Reject' })).not.toBeInTheDocument();
   });
 });
+
+/**
+ * Covers transport-007 step 6: the Cancel button is shown conditionally per role
+ * and status. Staff can cancel any non-completed/non-cancelled request; a resident
+ * can cancel only their own pending/approved requests. Clicking Cancel prompts for
+ * confirmation, then flips the row's status to "Cancelled".
+ */
+describe('TransportsPage cancel (transport-007)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem('tc.refreshToken', 'refresh.jwt');
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'a1', name: 'Ada Admin', role: 'admin', facilityId: 'f1' }),
+    );
+    vi.restoreAllMocks();
+
+    vi.spyOn(residentsApi, 'listResidents').mockResolvedValue([makeResident()]);
+    vi.spyOn(staffApi, 'listAvailableDrivers').mockResolvedValue([makeDriver()]);
+    vi.spyOn(transportsApi, 'listTransportTypes').mockResolvedValue([
+      { _id: 'tt1', name: 'Physician Visit', facilityId: 'f1', status: 'active' },
+    ]);
+  });
+
+  function renderPage() {
+    return render(
+      <AuthProvider>
+        <MemoryRouter>
+          <TransportsPage />
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+  }
+
+  it('lets a staff member cancel a scheduled request after confirming', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-scheduled', status: 'scheduled' }),
+    ]);
+    const cancelSpy = vi.spyOn(transportsApi, 'cancelTransport').mockResolvedValue(
+      makeListItem({ _id: 'lt-scheduled', status: 'cancelled' }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Request' }));
+
+    // The row flips to "Cancelled" and the Cancel action is gone.
+    await waitFor(() => expect(table.getByText('Cancelled')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Cancel Request' })).not.toBeInTheDocument();
+    expect(cancelSpy).toHaveBeenCalledWith('lt-scheduled');
+  });
+
+  it('does not cancel when the confirmation is dismissed', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(false);
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-scheduled', status: 'scheduled' }),
+    ]);
+    const cancelSpy = vi.spyOn(transportsApi, 'cancelTransport');
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Request' }));
+
+    // The API is never called and the row stays "Scheduled".
+    expect(cancelSpy).not.toHaveBeenCalled();
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+  });
+
+  it('lets a resident cancel their own pending request but not a scheduled one', async () => {
+    localStorage.setItem(
+      'tc.user',
+      JSON.stringify({ id: 'res1', name: 'Alice Resident', role: 'resident', facilityId: 'f1' }),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({
+        _id: 'lt-pending',
+        residentId: 'res1',
+        status: 'pending_approval',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+      makeListItem({
+        _id: 'lt-scheduled',
+        residentId: 'res1',
+        status: 'scheduled',
+      }),
+    ]);
+    const cancelSpy = vi.spyOn(transportsApi, 'cancelTransport').mockResolvedValue(
+      makeListItem({
+        _id: 'lt-pending',
+        residentId: 'res1',
+        status: 'cancelled',
+        assignedDriver: null,
+        assignedDriverId: undefined,
+        approvedBy: undefined,
+      }),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    // Only the pending row exposes a Cancel action to the resident (the scheduled
+    // one does not) — so exactly one Cancel button is present.
+    const cancelButtons = screen.getAllByRole('button', { name: 'Cancel Request' });
+    expect(cancelButtons).toHaveLength(1);
+
+    fireEvent.click(cancelButtons[0]);
+
+    await waitFor(() => expect(table.getByText('Cancelled')).toBeInTheDocument());
+    expect(cancelSpy).toHaveBeenCalledWith('lt-pending');
+    // The scheduled row is untouched.
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+  });
+
+  it('surfaces a server error when the cancel is rejected', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(transportsApi, 'listTransports').mockResolvedValue([
+      makeListItem({ _id: 'lt-scheduled', status: 'scheduled' }),
+    ]);
+    vi.spyOn(transportsApi, 'cancelTransport').mockRejectedValue(
+      new ApiError(400, 'Cannot cancel a completed request'),
+    );
+
+    renderPage();
+
+    const table = within(await screen.findByRole('table'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel Request' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Cannot cancel a completed request',
+    );
+    // The row is unchanged.
+    expect(table.getByText('Scheduled')).toBeInTheDocument();
+  });
+});

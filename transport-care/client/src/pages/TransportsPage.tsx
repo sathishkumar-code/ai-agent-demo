@@ -4,6 +4,7 @@ import { listResidents, type Resident } from '../lib/residents';
 import { listAvailableDrivers, type StaffMember } from '../lib/staff';
 import {
   approveTransport,
+  cancelTransport,
   createTransport,
   listTransports,
   listTransportTypes,
@@ -31,6 +32,19 @@ function statusLabel(status: Transport['status']): string {
     .split('_')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
+}
+
+/**
+ * Whether the given request may be cancelled by the current user (transport-007),
+ * mirroring the server's role-based rules so the Cancel action only shows when it
+ * would succeed. A resident may cancel only their own pending/approved requests;
+ * staff may cancel any request that is not already completed or cancelled.
+ */
+function canCancel(status: TransportStatus, isResident: boolean): boolean {
+  if (isResident) {
+    return status === 'pending_approval' || status === 'approved';
+  }
+  return status !== 'completed' && status !== 'cancelled';
 }
 
 /**
@@ -99,6 +113,13 @@ export default function TransportsPage() {
   const [rejectReason, setRejectReason] = useState('');
   const [rejectSubmitting, setRejectSubmitting] = useState(false);
   const [rejectError, setRejectError] = useState('');
+
+  // Ids currently being cancelled, so the row's Cancel button disables while the
+  // request is in flight (and re-enables if the server rejects it). A cancel error
+  // is surfaced above the list (the create-form error banner is hidden when the
+  // form is closed, which is the usual state when cancelling a listed request).
+  const [cancellingIds, setCancellingIds] = useState<Set<string>>(new Set());
+  const [cancelError, setCancelError] = useState('');
 
   // Load the option lists for the form's dropdowns. A resident only needs the
   // transport types — they book for themselves and cannot pick a driver, and the
@@ -274,6 +295,34 @@ export default function TransportsPage() {
       );
     } finally {
       setRejectSubmitting(false);
+    }
+  }
+
+  /**
+   * Cancels a transport request (transport-007) after a confirmation prompt. Staff
+   * may cancel any non-completed, non-cancelled request; a resident may cancel only
+   * their own pending/approved requests (the Cancel action is only shown when the
+   * rules allow it, and the server enforces the same rules). On success the server
+   * flips the status to 'cancelled' and the row updates in place; a rejection (e.g.
+   * the request is no longer cancellable) surfaces the server's message.
+   */
+  async function handleCancel(id: string): Promise<void> {
+    if (!window.confirm('Cancel this transport request? This cannot be undone.')) {
+      return;
+    }
+    setCancelError('');
+    setCancellingIds((prev) => new Set(prev).add(id));
+    try {
+      const updated = await cancelTransport(id);
+      setTransports((prev) => prev.map((t) => (t._id === id ? { ...t, ...updated } : t)));
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : 'Failed to cancel transport request.');
+    } finally {
+      setCancellingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -647,6 +696,12 @@ export default function TransportsPage() {
         </div>
       </div>
 
+      {cancelError && (
+        <p role="alert" className="mt-4 text-sm text-red-600">
+          {cancelError}
+        </p>
+      )}
+
       <div className="mt-4 overflow-hidden rounded-lg bg-white shadow">
         {transports.length === 0 ? (
           <p className="p-4 text-slate-500">No transport requests yet.</p>
@@ -662,7 +717,7 @@ export default function TransportsPage() {
                 <th className="px-4 py-3 font-medium">Dropoff</th>
                 <th className="px-4 py-3 font-medium">Driver</th>
                 <th className="px-4 py-3 font-medium">Status</th>
-                {!isResident && <th className="px-4 py-3 font-medium">Actions</th>}
+                <th className="px-4 py-3 font-medium">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -690,10 +745,10 @@ export default function TransportsPage() {
                       </span>
                     )}
                   </td>
-                  {!isResident && (
-                    <td className="px-4 py-3 text-slate-600">
-                      {transport.status === 'pending_approval' && (
-                        <div className="flex gap-2">
+                  <td className="px-4 py-3 text-slate-600">
+                    <div className="flex gap-2">
+                      {!isResident && transport.status === 'pending_approval' && (
+                        <>
                           <button
                             type="button"
                             onClick={() => handleApprove(transport._id)}
@@ -710,10 +765,20 @@ export default function TransportsPage() {
                           >
                             Reject
                           </button>
-                        </div>
+                        </>
                       )}
-                    </td>
-                  )}
+                      {canCancel(transport.status, isResident) && (
+                        <button
+                          type="button"
+                          onClick={() => handleCancel(transport._id)}
+                          disabled={cancellingIds.has(transport._id)}
+                          className="rounded-md border border-slate-300 px-3 py-1 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
+                        >
+                          {cancellingIds.has(transport._id) ? 'Cancelling…' : 'Cancel Request'}
+                        </button>
+                      )}
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>

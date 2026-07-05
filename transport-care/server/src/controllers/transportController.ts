@@ -770,3 +770,76 @@ export async function rejectTransport(req: Request, res: Response): Promise<Resp
 
   return res.status(200).json(toTransportResponse(transport));
 }
+
+/**
+ * PUT /api/transports/:id/cancel
+ *
+ * Cancels a transport request (transport-007). The route's authorize guard admits
+ * `admin`, `case_manager`, and `resident`; the caller's role sets which requests
+ * they may cancel. The lookup is facility-scoped from the authenticated token
+ * (never the request), so a request in another facility is invisible → 404; the
+ * global super_admin has no facilityId and cannot touch facility-internal data → 403.
+ *
+ * - A `resident` may only cancel their own requests — the query is additionally
+ *   scoped to their id, so another resident's (or a non-existent) request → 404 —
+ *   and only while the request is in `pending_approval` or `approved`; cancelling
+ *   their own request in any other status → 403
+ *   { error: 'Residents can only cancel pending or approved requests' }.
+ * - Staff (`admin`/`case_manager`) may cancel any request that is not already
+ *   `completed` or `cancelled`. Cancelling a completed request → 400
+ *   { error: 'Cannot cancel a completed request' }; cancelling an already-cancelled
+ *   request → 400 { error: 'Request is already cancelled' }.
+ * - On success the status becomes `cancelled`; returns 200 with the updated transport.
+ */
+export async function cancelTransport(req: Request, res: Response): Promise<Response> {
+  const facilityId = req.user?.facilityId;
+  const userId = req.user?.userId;
+  if (!facilityId || !userId) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  const isResident = req.user?.role === 'resident';
+
+  const { id } = req.params;
+  if (!isValidObjectId(id)) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Facility scope — a request in another facility is invisible (no cross-facility
+  // leak). A resident is additionally scoped to their own requests, so another
+  // resident's request is invisible → 404.
+  const filter: Record<string, unknown> = {
+    _id: id,
+    facilityId: new Types.ObjectId(facilityId),
+  };
+  if (isResident) {
+    filter.residentId = new Types.ObjectId(userId);
+  }
+
+  const transport = await Transport.findOne(filter);
+  if (!transport) {
+    return res.status(404).json({ error: 'Transport not found' });
+  }
+
+  // Role-specific cancellation rules. A resident may only cancel a request that is
+  // still awaiting or freshly approved; staff may cancel anything that has not
+  // already reached a terminal state (completed/cancelled).
+  if (isResident) {
+    if (transport.status !== 'pending_approval' && transport.status !== 'approved') {
+      return res
+        .status(403)
+        .json({ error: 'Residents can only cancel pending or approved requests' });
+    }
+  } else {
+    if (transport.status === 'completed') {
+      return res.status(400).json({ error: 'Cannot cancel a completed request' });
+    }
+    if (transport.status === 'cancelled') {
+      return res.status(400).json({ error: 'Request is already cancelled' });
+    }
+  }
+
+  transport.status = 'cancelled';
+  await transport.save();
+
+  return res.status(200).json(toTransportResponse(transport));
+}

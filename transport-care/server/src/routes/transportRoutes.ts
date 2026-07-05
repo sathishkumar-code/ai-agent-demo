@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { authenticate, authorize } from '../middleware/auth';
 import {
   approveTransport,
+  cancelTransport,
   createTransport,
   getTransport,
   listTransports,
@@ -22,7 +23,10 @@ import {
  * admin/case_manager only, becoming `scheduled` when a driver is assigned or
  * `approved` otherwise (transport-005). PUT /:id/reject rejects a pending resident
  * request with a mandatory reason — admin/case_manager only, becoming `rejected`
- * (transport-006). The controller applies the role-specific rules.
+ * (transport-006). PUT /:id/cancel cancels a request — admin/case_manager may
+ * cancel any non-completed, non-cancelled request, while a resident may cancel only
+ * their own pending/approved requests, becoming `cancelled` (transport-007). The
+ * controller applies the role-specific rules.
  */
 export const transportRouter: Router = Router();
 
@@ -33,3 +37,4 @@ transportRouter.get('/:id', authorize('admin', 'case_manager', 'resident'), getT
 transportRouter.post('/', authorize('admin', 'case_manager', 'resident'), createTransport);
 transportRouter.put('/:id/approve', authorize('admin', 'case_manager'), approveTransport);
 transportRouter.put('/:id/reject', authorize('admin', 'case_manager'), rejectTransport);
+transportRouter.put('/:id/cancel', authorize('admin', 'case_manager', 'resident'), cancelTransport);

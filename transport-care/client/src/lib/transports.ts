@@ -201,6 +201,29 @@ export async function rejectTransport(
 }
 
 /**
+ * PUT /api/transports/:id/cancel — cancels a transport request (transport-007).
+ * Admin/case_manager may cancel any non-completed, non-cancelled request; a
+ * resident may cancel only their own pending/approved requests. On success the
+ * request becomes 'cancelled'. Returns the updated transport. Surfaces the
+ * server's error message (e.g. the 400 for a completed request or the 403 for a
+ * resident cancelling a non-pending/approved request) via ApiError.
+ */
+export async function cancelTransport(id: string): Promise<Transport> {
+  const res = await apiFetch(`/api/transports/${id}/cancel`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+  const data = (await res.json().catch(() => ({}))) as Transport & { error?: string };
+
+  if (!res.ok) {
+    throw new ApiError(res.status, data.error ?? 'Failed to cancel transport request.');
+  }
+
+  return data;
+}
+
+/**
  * GET /api/transport-types — the facility's active transport type categories, used
  * to populate the transport-request form's type dropdown. This endpoint is owned
  * by ttype-001; here it is consumed read-only. Surfaces the server's error message
